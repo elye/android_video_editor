@@ -17,14 +17,14 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import dev.pocketcut.core.OutputSettings
+import dev.pocketcut.core.Project
 import dev.pocketcut.core.VideoClip
 import dev.pocketcut.media.EffectCompiler
 import kotlinx.coroutines.delay
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun ClipPreview(clip: VideoClip, output: OutputSettings, onPosition: (Long) -> Unit, onError: (String) -> Unit) {
+fun ClipPreview(clip: VideoClip, project: Project, onPosition: (Long) -> Unit, onError: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val positionCallback by rememberUpdatedState(onPosition)
@@ -46,10 +46,10 @@ fun ClipPreview(clip: VideoClip, output: OutputSettings, onPosition: (Long) -> U
             player.release()
         }
     }
-    LaunchedEffect(player, clip, output) {
+    LaunchedEffect(player, project.clips, project.output) {
         try {
             player.pause()
-            player.setVideoEffects(EffectCompiler.videoEffects(clip, output))
+            player.setVideoEffects(EffectCompiler.previewEffects(project, clip))
             player.setMediaItem(EffectCompiler.mediaItem(clip))
             player.setPlaybackSpeed(clip.speed)
             player.volume = clip.volume

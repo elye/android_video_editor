@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import dev.pocketcut.core.MusicTrack
+import dev.pocketcut.core.Project
 import dev.pocketcut.core.VideoClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,9 +46,18 @@ class MediaRepository(private val context: Context) {
         try {
             metadata.setDataSource(context, uri)
             require(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes") { "Selected file has no supported audio track" }
-            require((metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) > 0) { "Audio duration is unavailable" }
-            MusicTrack(uri.toString(), displayName(uri))
+            val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: error("Audio duration is unavailable")
+            MusicTrack(uri.toString(), displayName(uri), sourceDurationMs = duration).also { it.validate() }
         } finally { metadata.release() }
+    }
+
+    suspend fun resolveLegacyMusic(project: Project): Project {
+        val track = project.music ?: return project
+        if (track.sourceDurationMs != null) return project
+        val resolved = music(track.uri.toUri())
+        return project.copy(music = track.copy(sourceDurationMs = resolved.sourceDurationMs, trimEndMs = resolved.trimEndMs))
+            .also { it.validate() }
     }
 
     suspend fun verifyAccess(uris: List<String>) = withContext(Dispatchers.IO) {

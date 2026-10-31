@@ -14,7 +14,7 @@ object Timeline {
         }
         return project.copy(clips = project.clips.flatMap {
             if (it.id != clipId) listOf(it) else listOf(
-                it.copy(trimEndMs = sourcePositionMs),
+                it.copy(trimEndMs = sourcePositionMs, transitionToNext = TransitionSpec()),
                 it.copy(id = newId(), trimStartMs = sourcePositionMs),
             )
         }).also { it.validate() }
@@ -30,10 +30,27 @@ object Timeline {
     }
 
     fun duplicate(project: Project, clipId: String): Project = project.copy(clips = project.clips.flatMap {
-        if (it.id == clipId) listOf(it, it.copy(id = newId())) else listOf(it)
+        if (it.id == clipId) listOf(it.copy(transitionToNext = TransitionSpec()), it.copy(id = newId())) else listOf(it)
     }).also { it.validate() }
 
     fun remove(project: Project, clipId: String): Project = project.copy(clips = project.clips.filterNot { it.id == clipId })
+
+    fun trim(project: Project, clipId: String, startMs: Long, endMs: Long): Project =
+        update(project, clipId) { it.copy(trimStartMs = startMs, trimEndMs = endMs) }
+
+    /** Ripple-delete a selected source range, retaining only nonempty pieces. */
+    fun removeRange(project: Project, clipId: String, startMs: Long, endMs: Long): Project {
+        val clip = project.clips.single { it.id == clipId }
+        require(startMs >= clip.trimStartMs && endMs <= clip.trimEndMs && endMs - startMs >= MIN_CLIP_MS) { "Choose at least 0.1 seconds inside this clip" }
+        val left = startMs - clip.trimStartMs
+        val right = clip.trimEndMs - endMs
+        require((left == 0L || left >= MIN_CLIP_MS) && (right == 0L || right >= MIN_CLIP_MS)) { "Retained pieces must be at least 0.1 seconds" }
+        val pieces = buildList {
+            if (left > 0) add(clip.copy(trimEndMs = startMs, transitionToNext = if (right > 0) TransitionSpec() else clip.transitionToNext))
+            if (right > 0) add(clip.copy(id = if (left > 0) newId() else clip.id, trimStartMs = endMs))
+        }
+        return project.copy(clips = project.clips.flatMap { if (it.id == clipId) pieces else listOf(it) }).also { it.validate() }
+    }
 
     fun setEffect(clip: VideoClip, spec: EffectSpec): VideoClip {
         EffectCatalog.validate(spec)

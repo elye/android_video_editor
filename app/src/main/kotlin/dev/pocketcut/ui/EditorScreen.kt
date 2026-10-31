@@ -38,6 +38,9 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var showProjects by rememberSaveable { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
     var playhead by remember(state.selectedId) { mutableLongStateOf(0L) }
+    var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
+    var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
+    LaunchedEffect(state.exporting) { if (state.exporting) auditioning = false }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
     val enabled = !state.locked
@@ -64,6 +67,10 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     }
     BackHandler(enabled = state.dirty || state.exporting) {
         if (state.exporting) vm.message("Cancel or finish the export before leaving") else request("exit")
+    }
+    // Keep audition owned by the screen, not a LazyColumn item that can be disposed on scroll.
+    if (auditioning && !state.exporting) state.project.music?.let { music ->
+        MusicAudition(music, onStopped = { auditioning = false }, onError = vm::message)
     }
 
     Scaffold(
@@ -125,12 +132,13 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     item(key = "preview") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("SELECTED CLIP PREVIEW", style = MaterialTheme.typography.labelMedium)
-                            key(clip.id) { ClipPreview(clip, state.project.output, { playhead = it }, vm::message) }
-                            Text("Visual edits, speed and clip audio preview here. Music plays in the exported film only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (auditioning) Text("Song audition is playing. Stop it in the music panel to resume video preview.")
+                            else key(clip.id) { ClipPreview(clip, state.project, { playhead = it }, vm::message) }
+                            Text("Preview includes visual edits and each clip's transition edges. The full video/music mix is export-only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                if (state.project.clips.isNotEmpty()) {
+                if (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("TIMELINE · ${formatTime(state.project.durationMs)}", style = MaterialTheme.typography.labelLarge)
@@ -151,6 +159,9 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                                         Text("CLIP ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         Text(clip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                         Text("${formatTime(clip.outputDurationMs)} · ${clip.speed}x", style = MaterialTheme.typography.bodySmall)
+                                        if (index < state.project.clips.lastIndex) TextButton(onClick = { vm.select(clip.id); inspectorTab = 4 }, enabled = enabled) {
+                                            Text("→ ${clip.transitionToNext.kind.label}", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
@@ -159,7 +170,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 }
                 state.selected?.let { clip ->
                     item(key = "inspector") {
-                        ClipInspector(clip, playhead, enabled, vm)
+                        key(clip.id) { ClipInspector(state.project, clip, playhead, enabled, inspectorTab, { inspectorTab = it }, vm) }
                     }
                 }
                 item {
@@ -174,16 +185,9 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
                 item {
-                    Section("Music bed · export only") {
-                        val music = state.project.music
-                        if (music == null) Text("Add one audio file. It loops from the start and ends with the film.", style = MaterialTheme.typography.bodySmall)
-                        else {
-                            Text(music.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            CommitSlider("Music volume", music.volume, 0f..1f, enabled) { volume -> vm.change { it.copy(music = music.copy(volume = volume)) } }
-                            TextButton(onClick = { vm.change { it.copy(music = null) } }, enabled = enabled) { Text("Remove music") }
-                        }
-                        OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }, enabled = enabled) { Text(if (music == null) "+ Add music" else "Replace music") }
-                        Text("Lower clip and music volumes to avoid clipping when mixed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    key(state.project.music?.uri) {
+                        MusicControls(state.project.music, state.project.durationMs, enabled, auditioning, { auditioning = it },
+                            onPick = { musicPicker.launch(arrayOf("audio/*")) }, vm = vm)
                     }
                 }
             }
@@ -198,7 +202,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.1 · Independent clean-room editor. Advanced layers, transitions and AI tools are not included yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("PocketCut 0.2 · Local editing, colour-dip transitions and music mixing. Overlapping cross-dissolves, advanced layers and AI tools are not included yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
@@ -227,29 +231,16 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClipInspector(clip: VideoClip, playhead: Long, enabled: Boolean, vm: EditorViewModel) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
     Section("Clip tools") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Cut", "Look", "Text", "Audio").forEachIndexed { index, title ->
-                FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(title) })
+            listOf("Cut", "Look", "Text", "Audio", "Transition").forEachIndexed { index, title ->
+                FilterChip(selected = tab == index, onClick = { onTab(index) }, label = { Text(title) })
             }
         }
         when (tab) {
             0 -> {
-                var range by remember(clip.id, clip.trimStartMs, clip.trimEndMs) { mutableStateOf(clip.trimStartMs.toFloat()..clip.trimEndMs.toFloat()) }
-                Text("Source trim · ${formatTime(range.start.toLong())} → ${formatTime(range.endInclusive.toLong())}")
-                RangeSlider(value = range, onValueChange = { range = it }, valueRange = 0f..clip.sourceDurationMs.toFloat(), enabled = enabled,
-                    onValueChangeFinished = {
-                        val start = range.start.toLong(); val end = range.endInclusive.toLong()
-                        if (end - start >= MIN_CLIP_MS) vm.updateClip { it.copy(trimStartMs = start, trimEndMs = end) }
-                        else { range = clip.trimStartMs.toFloat()..clip.trimEndMs.toFloat(); vm.message("Keep at least 0.1 seconds of video") }
-                    })
-                val splitAt = clip.trimStartMs + playhead
-                Button(onClick = { vm.change { Timeline.split(it, clip.id, splitAt) } },
-                    enabled = enabled && splitAt - clip.trimStartMs >= MIN_CLIP_MS && clip.trimEndMs - splitAt >= MIN_CLIP_MS) {
-                    Text("Split at preview playhead · ${formatTime(playhead)}")
-                }
+                CutControls(clip, playhead, enabled, vm)
                 Text("Speed", style = MaterialTheme.typography.labelLarge)
                 ChoiceRow(listOf(0.5f, 1f, 1.5f, 2f), clip.speed, enabled, { "${it}x" }) { speed -> vm.updateClip { it.copy(speed = speed) } }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -290,15 +281,16 @@ private fun ClipInspector(clip: VideoClip, playhead: Long, enabled: Boolean, vm:
                 Text("Static lower-centre text for this entire clip. Keep lines short; timed subtitles are planned.", style = MaterialTheme.typography.bodySmall)
             }
             3 -> {
-                CommitSlider("Original audio volume", clip.volume, 0f..1f, enabled) { volume -> vm.updateClip { it.copy(volume = volume) } }
+                CommitSlider("Original audio volume", clip.volume, 0f..1f, enabled, { "${(it * 100).toInt()}%" }) { volume -> vm.updateClip { it.copy(volume = volume) } }
                 FilterChip(selected = clip.volume == 0f, onClick = { vm.updateClip { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }, enabled = enabled, label = { Text("Mute original audio") })
             }
+            4 -> TransitionControls(project, clip, enabled, vm)
         }
     }
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -308,17 +300,18 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-private fun <T> ChoiceRow(values: List<T>, selected: T, enabled: Boolean, label: (T) -> String, onSelect: (T) -> Unit) {
+internal fun <T> ChoiceRow(values: List<T>, selected: T, enabled: Boolean, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         values.forEach { value -> FilterChip(selected = value == selected, onClick = { onSelect(value) }, enabled = enabled, label = { Text(label(value)) }) }
     }
 }
 
 @Composable
-private fun CommitSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean, commit: (Float) -> Unit) {
+internal fun CommitSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean,
+    formatValue: (Float) -> String = { String.format(Locale.ROOT, "%.2f", it) }, commit: (Float) -> Unit) {
     var pending by remember(value) { mutableFloatStateOf(value) }
     Column {
-        Text("$label · ${String.format(Locale.ROOT, "%.2f", pending)}", style = MaterialTheme.typography.labelLarge)
+        Text("$label · ${formatValue(pending)}", style = MaterialTheme.typography.labelLarge)
         Slider(value = pending, onValueChange = { pending = it }, valueRange = range, enabled = enabled, onValueChangeFinished = { commit(pending) })
     }
 }

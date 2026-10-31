@@ -1,0 +1,57 @@
+package dev.pocketcut.media
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.Assert.*
+import org.junit.Test
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class EnvelopeVolumeProcessorTest {
+    private fun processor(offset: Long = 0, channels: Int = 1, fadeIn: Long = 2, fadeOut: Long = 2) =
+        EnvelopeVolumeProcessor(1f, 10, offset, fadeIn, fadeOut).apply {
+            configure(AudioProcessor.AudioFormat(1_000, channels, C.ENCODING_PCM_16BIT)); flush()
+        }
+    private fun run(p: EnvelopeVolumeProcessor, samples: ShortArray): ShortArray {
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
+        samples.forEach { input.putShort(it) }; input.flip()
+        p.queueInput(input)
+        assertEquals(0, input.remaining())
+        val output = p.output.order(ByteOrder.nativeOrder())
+        return ShortArray(output.remaining() / 2) { output.short }
+    }
+    @Test fun fadeInAndOutAreSampleAccurate() {
+        assertArrayEquals(shortArrayOf(0, 5_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 5_000),
+            run(processor(), ShortArray(10) { 10_000 }))
+    }
+    @Test fun buffersContinueRatherThanRestartingFade() {
+        val p = processor()
+        assertArrayEquals(shortArrayOf(0), run(p, shortArrayOf(10_000)))
+        assertArrayEquals(shortArrayOf(5_000, 10_000), run(p, shortArrayOf(10_000, 10_000)))
+    }
+    @Test fun stereoChannelsHaveIdenticalGainPerFrame() {
+        assertArrayEquals(shortArrayOf(0, 0, 5_000, -5_000, 10_000, -10_000),
+            run(processor(channels = 2), shortArrayOf(10_000, -10_000, 10_000, -10_000, 10_000, -10_000)))
+    }
+    @Test fun repeatedSegmentsStartAtTheirPlaceInWholeBed() {
+        assertArrayEquals(shortArrayOf(10_000, 5_000, 0), run(processor(offset = 8), shortArrayOf(10_000, 10_000, 10_000)))
+    }
+    @Test fun flushResetsSamplePosition() {
+        val p = processor(); run(p, shortArrayOf(10_000, 10_000)); p.flush()
+        assertArrayEquals(shortArrayOf(0, 5_000), run(p, shortArrayOf(10_000, 10_000)))
+    }
+    @Test fun emptyBufferIsSafe() { assertArrayEquals(shortArrayOf(), run(processor(), shortArrayOf())) }
+    @Test(expected = IllegalArgumentException::class)
+    fun partialFrameFailsRatherThanDroppingSamples() { run(processor(channels = 2), shortArrayOf(100)) }
+    @Test(expected = AudioProcessor.UnhandledAudioFormatException::class)
+    fun floatEncodingIsExplicitlyUnsupported() {
+        EnvelopeVolumeProcessor(1f, 10, 0, 0, 0).configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+    }
+    @Test fun noFadePreservesGainAndMuteWorks() {
+        assertArrayEquals(shortArrayOf(-32768, 32767), run(processor(fadeIn = 0, fadeOut = 0), shortArrayOf(-32768, 32767)))
+        val p = EnvelopeVolumeProcessor(0f, 10, 0, 0, 0).apply { configure(AudioProcessor.AudioFormat(1_000, 1, C.ENCODING_PCM_16BIT)); flush() }
+        assertArrayEquals(shortArrayOf(0, 0), run(p, shortArrayOf(-32768, 32767)))
+    }
+}

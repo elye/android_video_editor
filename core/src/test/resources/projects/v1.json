@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "migration-fixture",
+  "name": "Existing film",
+  "clips": [{
+    "id": "clip-one",
+    "uri": "content://media/video/1",
+    "name": "Original.mp4",
+    "sourceDurationMs": 10000,
+    "trimStartMs": 1000,
+    "trimEndMs": 9000,
+    "speed": 1.5,
+    "volume": 0.7,
+    "effects": [{"type": "caption", "values": {"size": 36.0}, "text": "Keep me"}]
+  }],
+  "music": {"uri": "content://media/audio/2", "name": "Existing song", "volume": 0.25},
+  "output": {"canvas": "PORTRAIT", "shortEdge": 1080}
+}

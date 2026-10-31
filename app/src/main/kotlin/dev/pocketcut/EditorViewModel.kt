@@ -116,7 +116,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (listing.unreadableCount > 0) message("${listing.unreadableCount} unreadable or newer project(s) were left untouched")
     }
     fun load(id: String) = withBusy {
-        val project = repository.load(id)
+        val project = media.resolveLegacyMusic(repository.load(id))
         media.verifyAccess(project.clips.map { it.uri } + listOfNotNull(project.music?.uri))
         history.reset(project); savedSnapshot = project
         mutableState.update { it.copy(selectedId = project.clips.firstOrNull()?.id, exportedUri = null) }
@@ -129,7 +129,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         exportJob = viewModelScope.launch {
             try {
                 media.verifyAccess(snapshot.clips.map { it.uri } + listOfNotNull(snapshot.music?.uri))
-                val uri = exporter.export(snapshot) { progress, stage ->
+                val uri = exporter.export(media.resolveLegacyMusic(snapshot)) { progress, stage ->
                     mutableState.update { it.copy(progress = progress, exportStage = stage) }
                 }
                 mutableState.update { it.copy(exportedUri = uri) }
@@ -137,6 +137,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 message("Export cancelled")
                 throw e
+            } catch (e: IllegalArgumentException) {
+                message("Export needs attention: ${e.message}")
             } catch (e: Exception) {
                 message("Export failed: ${e.message ?: "unsupported media or device codec"}. Try 720p or another source file.")
             } finally {

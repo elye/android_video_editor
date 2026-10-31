@@ -2,23 +2,25 @@
 
 An independent, extensible **Android video editor** for local, on-device editing. Built with Kotlin, Jetpack Compose and Media3. Android 10+ (API 29).
 
-This is a working-code **v0.1 foundation**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Device export validation is still required.
+This is a working-code **v0.2 foundation**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Device export validation is still required.
 
 ## Included
 
 - Import multiple videos through Android's document picker; originals remain untouched.
 - Sequential clip timeline with selected-clip preview and seeking.
-- Trim, split at the preview playhead, reorder, duplicate and remove clips.
+- Trim with exact decimal-second input, keep/delete a selected range, split at the playhead, trim to the playhead, reorder, duplicate and remove clips.
+- Fade-through-black/white transitions at each cut, adjustable duration and apply-to-all.
 - Bounded undo/redo; fixed speeds from 0.5× to 2×.
 - Rotate, mirror, brightness, contrast, saturation and black-and-white.
 - Static per-clip text captions.
-- Original-audio volume/mute and one adjustable, looped music bed.
+- Original-audio and song volume/mute; add/replace local music and audition it alone.
+- Song trim, start time in the film, optional looping, and whole-bed fade-in/fade-out.
 - Landscape, portrait and square canvases; 720p/1080p short-edge output.
 - Named, local project saves and reopen.
 - H.264/AAC MP4 export, progress/cancel, and saving to `Movies/PocketCut`.
 - Versioned project schema, typed effect registry, separate domain/platform code and tests.
 
-**Honest boundaries:** preview plays the selected clip, not the entire composition; music is export-only. Transitions, overlapping video tracks, keyframes, timed subtitles, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and AI captions are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
+**Honest boundaries:** preview plays the selected clip and its transition edges, not the entire composition. Music audition plays only the trimmed song; film timing, fades and the combined mix are export-only. Transitions are non-overlapping colour dips, not cross-dissolves. Overlapping video tracks, keyframes, timed subtitles, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and AI captions are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
 
 ## Open and build
 
@@ -58,11 +60,12 @@ Only run installation against a device you intend to modify. No device installat
 ## First film
 
 1. Tap **Add videos** and choose local video files.
-2. Select a timeline tile. Play or seek its preview, then use **Cut** to trim, split, change speed or rearrange.
-3. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits.
-4. Choose canvas/resolution and optionally add a music bed. Music starts at project time zero, loops, and ends with the film.
-5. Tap **Save** to keep the project. Project saves are explicit, not automatic.
-6. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
+2. Select a timeline tile. Use **Cut** to enter source start/end times (for example `1.250` seconds), then **Keep range** or **Delete range**. Deleting a middle range joins the retained pieces. Seek the preview for **Split**, **Trim start here**, or **Trim end here**.
+3. Tap the transition button on a timeline tile, or the **Transition** tab. Choose **Cut**, **Fade through black**, or **Fade through white**. The duration spans both sides of the boundary; short clips automatically shorten it. **Apply to every cut** uses the same setting throughout.
+4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits.
+5. In **Music & song volume**, add a song, trim its source range, set its start time in the film, adjust volume/mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
+6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1 projects migrate in memory when opened; their files change only when saved.
+7. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
 
 Retain the original media files. Saved projects reference content URIs; moving/removing files or revoking provider permissions may prevent reopening/export. Project JSON is not a portable media bundle. Uninstalling removes app-private projects. Unsaved edits and in-memory history do not survive process death.
 
@@ -77,7 +80,7 @@ Read [Architecture and extension guide](docs/ARCHITECTURE.md). For a simple visu
 3. Numeric controls appear under Look automatically; custom inputs need their own Compose controls.
 4. Add tests and check preview/export parity on device.
 
-The existing brightness feature demonstrates validation, UI generation, persistence and rendering end to end. Larger features such as transitions and multi-track composition need model changes, not just new effect entries.
+The existing brightness feature demonstrates validation, UI generation, persistence and rendering end to end. Colour-dip transitions use a separate typed boundary model and project-time renderer. Overlapping cross-dissolves and multi-track composition need further model changes, not just new effect entries.
 
 ## Reusable skill
 
@@ -89,6 +92,6 @@ A new Tau session discovers it; in the current session, use **`/reload`** to ref
 
 See [Validation](docs/VALIDATION.md) for checks actually run and the real-device acceptance checklist. A successful compile does not prove codec behavior, A/V sync or visual quality. This is a development build, not a production or Play Store release.
 
-Known limits include 200 clips, source durations from 0.1 seconds to 24 hours, no background export service, no automatic draft recovery, and no limiter on mixed audio. Device codecs determine input/output support. HDR export is SDR tone-mapped; preview can differ on HDR displays. Failed/cancelled operations clean their own partial output, but abrupt process death still needs recovery hardening.
+Known limits include 200 clips, source durations from 0.1 seconds to 24 hours, at most 1,000 trimmed-song repeats per export, no background export service, no automatic draft recovery, and no limiter on mixed audio. Device codecs determine input/output support. HDR export is SDR tone-mapped; preview can differ on HDR displays. Failed/cancelled operations clean their own partial output, but abrupt process death still needs recovery hardening.
 
 Dependency notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

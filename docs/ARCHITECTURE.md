@@ -19,12 +19,12 @@ ClipPreview → EffectCompiler ← CompositionFactory
 ## Time and rendering contracts
 
 - Domain time is integer **milliseconds**. `trimStartMs` is inclusive; `trimEndMs` is exclusive in the source file.
-- Clip output duration is `(trimEndMs - trimStartMs) / speed`, rounded to the nearest millisecond. Export duration can vary by sample/frame boundaries. Summed rounding error is possible across many clips.
+- Clip output duration is `(trimEndMs - trimStartMs) / speed`. Individual display values are rounded, but project duration sums unrounded values before rounding once. Transition windows use fractional milliseconds internally to avoid drift across many speed-adjusted clips. Export boundaries still vary by media sample/frame tolerances.
 - ExoPlayer's clipped media position is relative to the trim start. Split converts it to source time by adding `trimStartMs`; do **not** multiply by playback speed.
 - Only the Media3 adapter converts milliseconds to microseconds.
-- Visual order: rotation/mirror → fit to output canvas → color effects → caption. Both preview and export call `EffectCompiler.videoEffects`.
+- Visual order: rotation/mirror → fit to output canvas → color effects → caption → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
 - Export speed uses Media3's linked audio/video speed effect. The video sequence forces audio so silent-first/mixed-audio clips can share a sequence. This experimental API is pinned to Media3 1.8.0 and requires device tests.
-- One finite video sequence determines export duration. An optional audio-only sequence loops to that duration. Input gain is per track, with no limiter; summed signals may clip.
+- One finite video sequence determines export duration. `MusicPlan` expands the optional trimmed song into a finite sequence of explicitly clipped repeats, with an optional leading silent gap. The final repeat is shortened to the video end; non-looping songs can end sooner. A hard 1,000-segment limit prevents pathological allocation. Input gain is per track, with no limiter; summed signals may clip.
 - Output is H.264/AAC MP4, fit/letterboxed to a 16:9, 9:16 or 1:1 canvas. The short edge is 720 or 1080. HDR export is tone-mapped to SDR; preview tone mapping may differ by device/display.
 
 ## Add a new visual effect
@@ -54,11 +54,23 @@ For a new feature choose a new ID, schema and renderer; do not duplicate an exis
 
 Unknown effects fail closed instead of silently disappearing. Opening a newer project with an older app therefore produces an error and leaves the file untouched. For incompatible model changes, increment `PROJECT_VERSION` and add explicit migrations with fixtures before supporting the new version.
 
+## v0.2 transitions, music and cutting
+
+- `VideoClip.transitionToNext` owns the boundary following that clip. `NONE`, `FADE_BLACK` and `FADE_WHITE` are typed transition kinds, not generic `EffectSpec` IDs. Unknown enum values fail decoding. A last clip's outgoing setting is dormant until it has a following neighbor.
+- Each dip fades the outgoing clip to a solid colour, then the incoming clip back from that colour. It does not overlap footage, change film duration or fade source audio. Half-duration is capped at half the duration of each neighbor, so incoming/outgoing windows cannot overlap inside a short clip.
+- Export applies `TransitionEffect` as a composition-level RGB matrix after speed mapping, including over captions. Selected-clip preview converts clipped source time to project output time using its clip offset and speed. Linear-light RGB is blended toward black/white. Seeking is stateless; no first-frame timestamp heuristics are used.
+- `Timeline.split`, `duplicate` and interior `removeRange` keep the original outgoing transition on the last retained piece/copy and insert a plain cut internally. Reordering moves the outgoing setting with its clip. Deleting a middle range is a ripple delete: no gap or mutation of source files.
+- `TimeInput` parses decimal seconds with up to three fractional digits into exact source milliseconds. Slider edits are drafts until a Keep/Delete/Trim button is pressed. Numeric precision does not imply frame-accurate decoding.
+- `MusicTrack` stores source duration/trim, project start, loop mode, gain and fades. `MusicPlan` maps source ranges to offsets in the complete audible bed. `EnvelopeVolumeProcessor` evaluates gain per PCM frame at that whole-bed offset, preventing fades from restarting on each repeat. Fades are shortened to half the audible bed when necessary. PCM16 is supported; unsupported formats fail explicitly.
+- Solo song audition is screen-owned, pauses on backgrounding, and releases during export. It plays only the trimmed song at its configured volume; full-project timing, fades and mixing are not simulated by two independent players.
+- Project schema **2** additively migrates schema 1 in memory. Existing clip edits, captions, URIs and music volume remain intact; absent transitions become cuts. Legacy music duration remains unknown until `MediaRepository.resolveLegacyMusic` reads the actual local file. No saved JSON is rewritten merely by opening it.
+- Extend transitions by updating the typed model, blend/render mapping, timing tests and UI. An overlapping cross-dissolve cannot be implemented by simply adding another colour-dip enum case.
+
 ## Bigger feature additions
 
 Not every future feature fits an effect:
 
-- **Transitions / multiple video layers:** add track start times, overlap rules, composition/mixing logic and a whole-project preview adapter. Sequential clip order alone is insufficient.
+- **Overlapping cross-dissolves / multiple video layers:** add track start times, overlap rules, composition/mixing logic and a whole-project preview adapter. Sequential clip order alone is insufficient.
 - **Keyframes:** add typed curves, interpolation rules and source/project time mapping. Validate and evaluate curves in `:core`, translate to Media3 transformations in `:app`.
 - **Timed captions:** introduce overlay intervals and positioning, then render per presentation timestamp; do not overload the current static caption string.
 - **Voice-over / waveform:** add a recorded-media repository with explicit microphone permission requested only for recording.
@@ -70,6 +82,6 @@ Not every future feature fits an effect:
 - Original files are never modified. Missing/revoked URIs fail visibly on import, project open or export.
 - `AtomicFile` protects project saves. Invalid JSON, newer versions, unknown effects and excessive file size are rejected. Listing leaves unreadable files untouched and reports their count.
 - Transformer is used on the main looper; metadata, project I/O and output copying use IO dispatchers. Cancellation stops transformation and cleans this operation's temporary output/pending gallery entry.
-- Preview pauses when the activity stops and releases when removed from composition. Preview is removed during export to avoid competing decoder resources.
+- Preview pauses when the activity stops and releases when removed from composition. Video preview is removed during song audition and both are removed during export to avoid competing decoder resources. Audition ownership is outside the lazy music panel so scrolling does not restart playback.
 - Export survives rotation through the ViewModel, not process termination. Abrupt process death may leave private cache files or an unpublished MediaStore entry; recovery/journaling is a production-hardening task.
 - In-memory history is bounded to 50 snapshots and is not persisted. Save before leaving. Draft caption text is committed only by Apply caption or its size control.

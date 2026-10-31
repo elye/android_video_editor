@@ -50,6 +50,14 @@ object EffectCompiler {
         clip.effects.filter { it.type == "caption" && it.text.isNotEmpty() }.forEach { add(compile(it)) }
     }
 
+    fun previewEffects(project: Project, clip: VideoClip): List<Effect> {
+        val timeline = TransitionTimeline(project)
+        val index = project.clips.indexOfFirst { it.id == clip.id }
+        require(index >= 0)
+        return videoEffects(clip, project.output) + if (timeline.windows.isEmpty()) emptyList() else
+            listOf(TransitionEffect(timeline, timeline.clipStartsMs[index], clip.speed))
+    }
+
     private fun compile(spec: EffectSpec): Effect {
         EffectCatalog.validate(spec)
         return factories.getValue(spec.type)(spec)

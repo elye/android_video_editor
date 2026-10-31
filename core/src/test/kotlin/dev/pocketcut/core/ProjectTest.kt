@@ -81,7 +81,7 @@ class ProjectTest {
         assertFailsWith<IllegalArgumentException> { Project(clips = listOf(c.copy(uri = "https://example.com/video"))).validate() }
     }
     @Test fun `unknown schema fails closed`() {
-        val json = ProjectCodec.encode(project()).replace("\"schemaVersion\": 1", "\"schemaVersion\": 99")
+        val json = ProjectCodec.encode(project()).replace("\"schemaVersion\": $PROJECT_VERSION", "\"schemaVersion\": 99")
         assertFailsWith<IllegalArgumentException> { ProjectCodec.decode(json) }
     }
     @Test fun `unknown and malformed effects fail closed`() {

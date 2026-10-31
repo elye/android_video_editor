@@ -3,9 +3,9 @@ package dev.pocketcut.core
 import java.util.UUID
 import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 
-const val PROJECT_VERSION = 1
+const val PROJECT_VERSION = 2
 const val MIN_CLIP_MS = 100L
 fun newId(): String = UUID.randomUUID().toString()
 
@@ -29,13 +29,40 @@ data class VideoClip(
     val rotation: Int = 0,
     val mirrored: Boolean = false,
     val effects: List<EffectSpec> = emptyList(),
+    val transitionToNext: TransitionSpec = TransitionSpec(),
 ) {
     val sourceSpanMs: Long get() = trimEndMs - trimStartMs
-    val outputDurationMs: Long get() = (sourceSpanMs / speed.toDouble()).roundToLong()
+    val outputDurationExactMs: Double get() = sourceSpanMs / speed.toDouble()
+    val outputDurationMs: Long get() = outputDurationExactMs.roundToLong()
 }
 
 @Serializable
-data class MusicTrack(val uri: String, val name: String, val volume: Float = 0.35f)
+data class MusicTrack(
+    val uri: String,
+    val name: String,
+    val volume: Float = 0.35f,
+    // v1 did not store duration. Resolve from local media on open, never invent a value.
+    val sourceDurationMs: Long? = null,
+    val trimStartMs: Long = 0,
+    val trimEndMs: Long? = sourceDurationMs,
+    val startAtMs: Long = 0,
+    val loop: Boolean = true,
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
+) {
+    fun validate() {
+        require(uri.startsWith("content://")) { "Music must be a local document URI" }
+        require(volume.isFinite() && volume in 0f..1f) { "Music volume must be between 0 and 1" }
+        require(startAtMs in 0..86_400_000L) { "Music start must be between 0 and 24 hours" }
+        require(fadeInMs in 0..10_000L && fadeOutMs in 0..10_000L) { "Music fades must be between 0 and 10 seconds" }
+        if (sourceDurationMs == null) {
+            require(trimStartMs == 0L && trimEndMs == null) { "Resolve music duration before trimming" }
+        } else {
+            require(sourceDurationMs in MIN_CLIP_MS..86_400_000L) { "Music duration must be between 0.1 seconds and 24 hours" }
+            require(trimEndMs != null && trimStartMs >= 0 && trimEndMs <= sourceDurationMs && trimEndMs - trimStartMs >= MIN_CLIP_MS) { "Invalid music trim boundaries" }
+        }
+    }
+}
 
 @Serializable
 enum class Canvas { LANDSCAPE, PORTRAIT, SQUARE }
@@ -55,7 +82,7 @@ data class Project(
     val music: MusicTrack? = null,
     val output: OutputSettings = OutputSettings(),
 ) {
-    val durationMs: Long get() = clips.sumOf { it.outputDurationMs }
+    val durationMs: Long get() = clips.sumOf { it.outputDurationExactMs }.roundToLong()
 
     fun validate() {
         require(schemaVersion == PROJECT_VERSION) { "Unsupported project version $schemaVersion. This app supports $PROJECT_VERSION." }
@@ -74,11 +101,9 @@ data class Project(
             require(clip.rotation in listOf(0, 90, 180, 270)) { "Rotation must be a right angle" }
             require(clip.effects.map { it.type }.distinct().size == clip.effects.size) { "Duplicate effect type" }
             clip.effects.forEach(EffectCatalog::validate)
+            clip.transitionToNext.validate()
         }
-        music?.let {
-            require(it.uri.startsWith("content://")) { "Music must be a local document URI" }
-            require(it.volume.isFinite() && it.volume in 0f..1f) { "Music volume must be between 0 and 1" }
-        }
+        music?.validate()
     }
 }
 
@@ -90,6 +115,13 @@ object ProjectCodec {
     }
     fun decode(text: String): Project {
         require(text.length <= 2_000_000) { "Project file exceeds the 2 MB limit" }
-        return json.decodeFromString(Project.serializer(), text).also { it.validate() }
+        val document = json.parseToJsonElement(text).jsonObject
+        val version = if ("schemaVersion" !in document) 1 else
+            requireNotNull(document["schemaVersion"]?.jsonPrimitive?.intOrNull) { "Invalid project version" }
+        require(version in 1..PROJECT_VERSION) { "Unsupported project version $version. This app supports $PROJECT_VERSION." }
+        // Additive migration: absent transitions become cuts; v1 music keeps its volume/URI.
+        // Metadata is resolved in the Android adapter. Unknown fields/effects remain errors.
+        val migrated = JsonObject(document + ("schemaVersion" to JsonPrimitive(PROJECT_VERSION)))
+        return json.decodeFromJsonElement(Project.serializer(), migrated).also { it.validate() }
     }
 }

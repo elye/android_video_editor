@@ -10,6 +10,8 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import dev.pocketcut.core.Project
+import dev.pocketcut.core.MusicPlan
+import dev.pocketcut.core.TransitionTimeline
 
 @androidx.annotation.OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -34,12 +36,28 @@ object CompositionFactory {
         val sequences = mutableListOf(EditedMediaItemSequence.Builder(items)
             .experimentalSetForceAudioTrack(true).build())
         project.music?.let { music ->
-            val audio = EditedMediaItem.Builder(MediaItem.fromUri(music.uri))
-                .setRemoveVideo(true)
-                .setEffects(Effects(listOf(VolumeProcessor(music.volume)), emptyList())).build()
-            sequences.add(EditedMediaItemSequence.Builder(audio).setIsLooping(true).build())
+            val plan = MusicPlan.create(music, project.durationMs)
+            if (plan.segments.isNotEmpty()) {
+                val sequence = EditedMediaItemSequence.Builder().experimentalSetForceAudioTrack(true)
+                if (plan.startAtMs > 0) sequence.addGap(plan.startAtMs * 1_000)
+                plan.segments.forEach { segment ->
+                    val mediaItem = MediaItem.Builder().setUri(music.uri)
+                        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(segment.sourceStartMs).setEndPositionMs(segment.sourceEndMs).build())
+                        .build()
+                    sequence.addItem(EditedMediaItem.Builder(mediaItem)
+                        .setRemoveVideo(true)
+                        .setEffects(Effects(listOf(EnvelopeVolumeProcessor(
+                            music.volume, plan.durationMs, segment.offsetInBedMs, music.fadeInMs, music.fadeOutMs,
+                        )), emptyList())).build())
+                }
+                sequences.add(sequence.build())
+            }
         }
+        val transitions = TransitionTimeline(project)
         return Composition.Builder(sequences)
+            // Apply after speed mapping in project time, not in per-item timestamp coordinates.
+            .setEffects(Effects(emptyList(), if (transitions.windows.isEmpty()) emptyList() else listOf(TransitionEffect(transitions))))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
     }
