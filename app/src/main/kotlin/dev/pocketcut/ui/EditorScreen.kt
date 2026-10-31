@@ -1,0 +1,329 @@
+package dev.pocketcut.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.pocketcut.EditorViewModel
+import dev.pocketcut.core.*
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(vm: EditorViewModel = viewModel()) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    var showProjects by rememberSaveable { mutableStateOf(false) }
+    var pendingAction by remember { mutableStateOf<String?>(null) }
+    var playhead by remember(state.selectedId) { mutableLongStateOf(0L) }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
+    val enabled = !state.locked
+
+    fun perform(action: String) {
+        when (action) {
+            "new" -> vm.newProject()
+            "open" -> { vm.listProjects(); showProjects = true }
+            "exit" -> (context as? Activity)?.finish()
+        }
+    }
+    fun request(action: String) { if (state.dirty) pendingAction = action else perform(action) }
+
+    LaunchedEffect(state.message) {
+        state.message?.let { message ->
+            snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
+            vm.consumeMessage()
+        }
+    }
+    DisposableEffect(state.exporting) {
+        val window = (context as? Activity)?.window
+        if (state.exporting) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    BackHandler(enabled = state.dirty || state.exporting) {
+        if (state.exporting) vm.message("Cancel or finish the export before leaving") else request("exit")
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = { TopAppBar(
+            title = { Column {
+                Text("PocketCut", fontWeight = FontWeight.Bold)
+                Text("ON-DEVICE VIDEO STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            } },
+            actions = {
+                TextButton(onClick = { request("new") }, enabled = enabled) { Text("New") }
+                TextButton(onClick = { request("open") }, enabled = enabled) { Text("Open") }
+            },
+        ) },
+        bottomBar = {
+            Surface(tonalElevation = 4.dp) {
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, enabled = enabled, modifier = Modifier.weight(1f)) { Text("+ Add videos") }
+                    Button(onClick = vm::export, enabled = enabled && state.project.clips.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Export MP4") }
+                }
+            }
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = state.project.name,
+                        onValueChange = { value -> if (value.isNotBlank() && value.length <= 100) vm.change { it.copy(name = value) } },
+                        label = { Text(if (state.dirty) "Project · unsaved" else "Project") },
+                        singleLine = true, enabled = enabled, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = vm::save, enabled = enabled) { Text("Save") }
+                }
+            }
+            if (state.exporting) {
+                item {
+                    Section("Exporting your film") {
+                        Text(state.exportStage)
+                        val progress = state.progress
+                        if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else { LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth()); Text("$progress%") }
+                        Text("Keep the app open. Rendering uses this device's codecs and does not upload your footage.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = vm::cancelExport) { Text("Cancel export") }
+                    }
+                }
+            } else {
+                if (state.project.clips.isEmpty()) {
+                    item {
+                        Section("Your next film starts here") {
+                            Text("Bring your own footage. Cut, arrange and shape it into something worth watching.", style = MaterialTheme.typography.bodyLarge)
+                            Text("Local files. No account. No cloud processing.", color = MaterialTheme.colorScheme.primary)
+                            Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, enabled = enabled) { Text("Choose videos") }
+                        }
+                    }
+                }
+                state.selected?.let { clip ->
+                    item(key = "preview") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("SELECTED CLIP PREVIEW", style = MaterialTheme.typography.labelMedium)
+                            key(clip.id) { ClipPreview(clip, state.project.output, { playhead = it }, vm::message) }
+                            Text("Visual edits, speed and clip audio preview here. Music plays in the exported film only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (state.project.clips.isNotEmpty()) {
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("TIMELINE · ${formatTime(state.project.durationMs)}", style = MaterialTheme.typography.labelLarge)
+                            Row {
+                                TextButton(onClick = vm::undo, enabled = enabled && state.canUndo) { Text("Undo") }
+                                TextButton(onClick = vm::redo, enabled = enabled && state.canRedo) { Text("Redo") }
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(state.project.clips, key = { _, clip -> clip.id }) { index, clip ->
+                                val selected = state.selectedId == clip.id
+                                Card(
+                                    onClick = { vm.select(clip.id) }, enabled = enabled,
+                                    colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
+                                    modifier = Modifier.width(152.dp),
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("CLIP ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                        Text(clip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                        Text("${formatTime(clip.outputDurationMs)} · ${clip.speed}x", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                state.selected?.let { clip ->
+                    item(key = "inspector") {
+                        ClipInspector(clip, playhead, enabled, vm)
+                    }
+                }
+                item {
+                    Section("Canvas & output") {
+                        ChoiceRow(Canvas.entries, state.project.output.canvas, enabled, { when (it) {
+                            Canvas.LANDSCAPE -> "16:9"; Canvas.PORTRAIT -> "9:16"; Canvas.SQUARE -> "1:1"
+                        } }) { canvas -> vm.change { it.copy(output = it.output.copy(canvas = canvas)) } }
+                        ChoiceRow(listOf(720, 1080), state.project.output.shortEdge, enabled, { "${it}p" }) { size ->
+                            vm.change { it.copy(output = it.output.copy(shortEdge = size)) }
+                        }
+                        Text("${state.project.output.width} × ${state.project.output.height} · H.264 / AAC · Fit with letterboxing", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                item {
+                    Section("Music bed · export only") {
+                        val music = state.project.music
+                        if (music == null) Text("Add one audio file. It loops from the start and ends with the film.", style = MaterialTheme.typography.bodySmall)
+                        else {
+                            Text(music.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            CommitSlider("Music volume", music.volume, 0f..1f, enabled) { volume -> vm.change { it.copy(music = music.copy(volume = volume)) } }
+                            TextButton(onClick = { vm.change { it.copy(music = null) } }, enabled = enabled) { Text("Remove music") }
+                        }
+                        OutlinedButton(onClick = { musicPicker.launch(arrayOf("audio/*")) }, enabled = enabled) { Text(if (music == null) "+ Add music" else "Replace music") }
+                        Text("Lower clip and music volumes to avoid clipping when mixed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            state.exportedUri?.let { uri ->
+                item {
+                    Section("Film saved") {
+                        Text("Your MP4 is in Movies/PocketCut.")
+                        Button(onClick = {
+                            try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                            catch (_: Exception) { vm.message("Open the exported film from your gallery or Files app") }
+                        }) { Text("Play exported film") }
+                    }
+                }
+            }
+            item { Text("PocketCut 0.1 · Independent clean-room editor. Advanced layers, transitions and AI tools are not included yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+
+    if (showProjects) AlertDialog(
+        onDismissRequest = { showProjects = false }, title = { Text("Saved on this device") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (!state.busy && state.savedProjects.isEmpty()) item { Text("No saved projects yet. Use Save to keep your edits.") }
+                itemsIndexed(state.savedProjects, key = { _, project -> project.id }) { _, project ->
+                    TextButton(onClick = { showProjects = false; vm.load(project.id) }, enabled = enabled) {
+                        Text("${project.name} · ${project.clips} clips")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showProjects = false }) { Text("Close") } },
+    )
+    pendingAction?.let { action -> AlertDialog(
+        onDismissRequest = { pendingAction = null }, title = { Text("Unsaved edits") },
+        text = { Text("Save this project first if you want to keep these edits. Discarding will not change your source videos or existing saved project.") },
+        confirmButton = { TextButton(onClick = { pendingAction = null; perform(action) }) { Text("Discard edits") } },
+        dismissButton = { TextButton(onClick = { pendingAction = null }) { Text("Keep editing") } },
+    ) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClipInspector(clip: VideoClip, playhead: Long, enabled: Boolean, vm: EditorViewModel) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Section("Clip tools") {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Cut", "Look", "Text", "Audio").forEachIndexed { index, title ->
+                FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(title) })
+            }
+        }
+        when (tab) {
+            0 -> {
+                var range by remember(clip.id, clip.trimStartMs, clip.trimEndMs) { mutableStateOf(clip.trimStartMs.toFloat()..clip.trimEndMs.toFloat()) }
+                Text("Source trim · ${formatTime(range.start.toLong())} → ${formatTime(range.endInclusive.toLong())}")
+                RangeSlider(value = range, onValueChange = { range = it }, valueRange = 0f..clip.sourceDurationMs.toFloat(), enabled = enabled,
+                    onValueChangeFinished = {
+                        val start = range.start.toLong(); val end = range.endInclusive.toLong()
+                        if (end - start >= MIN_CLIP_MS) vm.updateClip { it.copy(trimStartMs = start, trimEndMs = end) }
+                        else { range = clip.trimStartMs.toFloat()..clip.trimEndMs.toFloat(); vm.message("Keep at least 0.1 seconds of video") }
+                    })
+                val splitAt = clip.trimStartMs + playhead
+                Button(onClick = { vm.change { Timeline.split(it, clip.id, splitAt) } },
+                    enabled = enabled && splitAt - clip.trimStartMs >= MIN_CLIP_MS && clip.trimEndMs - splitAt >= MIN_CLIP_MS) {
+                    Text("Split at preview playhead · ${formatTime(playhead)}")
+                }
+                Text("Speed", style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(listOf(0.5f, 1f, 1.5f, 2f), clip.speed, enabled, { "${it}x" }) { speed -> vm.updateClip { it.copy(speed = speed) } }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.change { Timeline.move(it, clip.id, -1) } }, enabled = enabled) { Text("Move left") }
+                    OutlinedButton(onClick = { vm.change { Timeline.move(it, clip.id, 1) } }, enabled = enabled) { Text("Move right") }
+                    OutlinedButton(onClick = { vm.change { Timeline.duplicate(it, clip.id) } }, enabled = enabled) { Text("Duplicate") }
+                }
+                TextButton(onClick = { vm.change { Timeline.remove(it, clip.id) } }, enabled = enabled) { Text("Remove clip", color = MaterialTheme.colorScheme.error) }
+            }
+            1 -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.updateClip { it.copy(rotation = (it.rotation + 90) % 360) } }, enabled = enabled) { Text("Rotate · ${clip.rotation}°") }
+                    FilterChip(selected = clip.mirrored, onClick = { vm.updateClip { it.copy(mirrored = !it.mirrored) } }, enabled = enabled, label = { Text("Mirror") })
+                }
+                EffectCatalog.definitions.filter { !it.acceptsText }.forEach { definition ->
+                    val existing = clip.effects.find { it.type == definition.id }
+                    if (definition.parameters.isEmpty()) {
+                        FilterChip(selected = existing != null, onClick = {
+                            vm.updateClip { c -> if (existing == null) Timeline.setEffect(c, definition.defaultSpec()) else c.copy(effects = c.effects.filterNot { it.type == definition.id }) }
+                        }, enabled = enabled, label = { Text(definition.label) })
+                    } else definition.parameters.forEach { parameter ->
+                        val spec = existing ?: definition.defaultSpec()
+                        CommitSlider(parameter.label, spec.values.getValue(parameter.key), parameter.min..parameter.max, enabled) { value ->
+                            vm.updateClip { Timeline.setEffect(it, spec.copy(values = spec.values + (parameter.key to value))) }
+                        }
+                    }
+                }
+                TextButton(onClick = { vm.updateClip { it.copy(rotation = 0, mirrored = false, effects = it.effects.filter { e -> e.type == "caption" }) } }, enabled = enabled) { Text("Reset look") }
+            }
+            2 -> {
+                val caption = clip.effects.find { it.type == "caption" } ?: EffectCatalog.definition("caption").defaultSpec()
+                var text by remember(clip.id, caption.text) { mutableStateOf(caption.text) }
+                OutlinedTextField(value = text, onValueChange = { text = it.take(200) }, enabled = enabled, label = { Text("Caption · up to 200 characters") }, modifier = Modifier.fillMaxWidth())
+                Button(onClick = { vm.updateClip { if (text.isBlank()) it.copy(effects = it.effects.filterNot { e -> e.type == "caption" }) else Timeline.setEffect(it, caption.copy(text = text)) } }, enabled = enabled) { Text("Apply caption") }
+                CommitSlider("Text size", caption.values.getValue("size"), 16f..72f, enabled) { size ->
+                    vm.updateClip { Timeline.setEffect(it, caption.copy(values = mapOf("size" to size), text = text)) }
+                }
+                Text("Static lower-centre text for this entire clip. Keep lines short; timed subtitles are planned.", style = MaterialTheme.typography.bodySmall)
+            }
+            3 -> {
+                CommitSlider("Original audio volume", clip.volume, 0f..1f, enabled) { volume -> vm.updateClip { it.copy(volume = volume) } }
+                FilterChip(selected = clip.volume == 0f, onClick = { vm.updateClip { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }, enabled = enabled, label = { Text("Mute original audio") })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun <T> ChoiceRow(values: List<T>, selected: T, enabled: Boolean, label: (T) -> String, onSelect: (T) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        values.forEach { value -> FilterChip(selected = value == selected, onClick = { onSelect(value) }, enabled = enabled, label = { Text(label(value)) }) }
+    }
+}
+
+@Composable
+private fun CommitSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, enabled: Boolean, commit: (Float) -> Unit) {
+    var pending by remember(value) { mutableFloatStateOf(value) }
+    Column {
+        Text("$label · ${String.format(Locale.ROOT, "%.2f", pending)}", style = MaterialTheme.typography.labelLarge)
+        Slider(value = pending, onValueChange = { pending = it }, valueRange = range, enabled = enabled, onValueChangeFinished = { commit(pending) })
+    }
+}
+
+fun formatTime(ms: Long): String {
+    val safe = ms.coerceAtLeast(0)
+    return String.format(Locale.ROOT, "%d:%02d.%01d", safe / 60_000, safe / 1_000 % 60, safe / 100 % 10)
+}
