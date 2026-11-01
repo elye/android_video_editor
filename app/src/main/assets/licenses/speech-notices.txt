@@ -1,0 +1,24 @@
+PocketCut offline speech components
+
+Vosk API 0.3.75
+Copyright Alpha Cephei Inc and Vosk contributors.
+https://github.com/alphacep/vosk-api
+Licensed under Apache License 2.0; see Apache-2.0.txt in this directory.
+
+English acoustic model: vosk-model-small-en-us-0.15
+Copyright 2020 Alpha Cephei Inc.
+https://alphacephei.com/vosk/models
+Licensed under Apache License 2.0; see Apache-2.0.txt.
+The official model files are bundled without modification. The model's original
+README is retained under assets/caption-model/README. Packaging adds a checksum
+manifest; no model weights are altered.
+Original archive SHA-256:
+30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
+
+JNA 5.18.1 (Vosk dependency)
+https://github.com/java-native-access/jna
+JNA is dual-licensed under LGPL 2.1 or Apache License 2.0; this application uses
+the Apache License 2.0 option. See Apache-2.0.txt.
+
+This development package is not a complete transitive native-library license
+audit. Review upstream native dependency notices before public redistribution.

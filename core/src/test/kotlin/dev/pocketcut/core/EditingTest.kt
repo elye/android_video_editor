@@ -99,7 +99,7 @@ class EditingTest {
     @Test fun `v1 migration preserves edits and leaves unknown music duration unresolved`() {
         val text = requireNotNull(javaClass.getResource("/projects/v1.json")).readText()
         val p = ProjectCodec.decode(text)
-        assertEquals(2, p.schemaVersion)
+        assertEquals(PROJECT_VERSION, p.schemaVersion)
         assertEquals("Existing film", p.name)
         assertEquals(1_000L, p.clips.single().trimStartMs)
         assertEquals("Keep me", p.clips.single().effects.single().text)
@@ -109,7 +109,7 @@ class EditingTest {
         assertTrue(p.music.loop)
         assertEquals(p, ProjectCodec.decode(ProjectCodec.encode(p)))
     }
-    @Test fun `v2 round trip retains transition music trim start loop and fades`() {
+    @Test fun `round trip retains transition music trim start loop and fades`() {
         val p = Project(clips = listOf(clip().copy(transitionToNext = fade)), music = MusicTrack(
             "content://audio/1", "Song", 0.4f, 20_000, 1_000, 10_000, 2_000, false, 500, 700,
         ))
@@ -117,8 +117,8 @@ class EditingTest {
     }
     @Test fun `unknown version malformed version and unknown transition fail closed`() {
         val json = ProjectCodec.encode(Project(clips = listOf(clip())))
-        listOf(json.replace("\"schemaVersion\": 2", "\"schemaVersion\": 3"),
-            json.replace("\"schemaVersion\": 2", "\"schemaVersion\": \"bad\""),
+        listOf(json.replace("\"schemaVersion\": $PROJECT_VERSION", "\"schemaVersion\": 99"),
+            json.replace("\"schemaVersion\": $PROJECT_VERSION", "\"schemaVersion\": \"bad\""),
             json.replace("\"kind\": \"NONE\"", "\"kind\": \"UNKNOWN\"")
         ).forEach { assertFailsWith<IllegalArgumentException> { ProjectCodec.decode(it) } }
     }

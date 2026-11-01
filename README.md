@@ -2,7 +2,7 @@
 
 An independent, extensible **Android video editor** for local, on-device editing. Built with Kotlin, Jetpack Compose and Media3. Android 10+ (API 29).
 
-This is a working-code **v0.2 foundation**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Device export validation is still required.
+This is a working-code **v0.3 foundation**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Device export validation is still required.
 
 ## Included
 
@@ -12,7 +12,7 @@ This is a working-code **v0.2 foundation**, not a full CapCut clone. No CapCut A
 - Fade-through-black/white transitions at each cut, adjustable duration and apply-to-all.
 - Bounded undo/redo; fixed speeds from 0.5× to 2×.
 - Rotate, mirror, brightness, contrast, saturation and black-and-white.
-- Static per-clip text captions.
+- Static per-clip text and **offline English speech-to-subtitles**, with editable text/timings, size/position controls, and burned-in preview/export.
 - Original-audio and song volume/mute; add/replace local music and audition it alone.
 - Song trim, start time in the film, optional looping, and whole-bed fade-in/fade-out.
 - Landscape, portrait and square canvases; 720p/1080p short-edge output.
@@ -20,13 +20,13 @@ This is a working-code **v0.2 foundation**, not a full CapCut clone. No CapCut A
 - H.264/AAC MP4 export, progress/cancel, and saving to `Movies/PocketCut`.
 - Versioned project schema, typed effect registry, separate domain/platform code and tests.
 
-**Honest boundaries:** preview plays the selected clip and its transition edges, not the entire composition. Music audition plays only the trimmed song; film timing, fades and the combined mix are export-only. Transitions are non-overlapping colour dips, not cross-dissolves. Overlapping video tracks, keyframes, timed subtitles, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and AI captions are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
+**Honest boundaries:** preview plays the selected clip and its transition edges, not the entire composition. Music audition plays only the trimmed song; film timing, fades and the combined mix are export-only. Transitions are non-overlapping colour dips, not cross-dissolves. Offline auto subtitles currently support English only. Overlapping video tracks, keyframes, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and multilingual caption generation are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
 
 ## Open and build
 
 1. Open this folder in Android Studio.
 2. Use **JDK 17** and install **Android SDK Platform 35** plus **Build Tools 35.0.0**.
-3. Let Gradle sync. Dependencies are pinned; the first build needs internet access.
+3. Ensure **Python 3.8+** is available as `python3`, then let Gradle sync. The first build downloads pinned dependencies and a checksum-verified English speech model (~40 MB compressed). This build-time network access is not needed by the installed editor.
 4. Select the `app` configuration and an Android 10+ device/emulator, then Run.
 
 For command-line builds, set `ANDROID_HOME` to your SDK path (or create an untracked `local.properties` containing `sdk.dir=/your/sdk/path`).
@@ -62,14 +62,20 @@ Only run installation against a device you intend to modify. No device installat
 1. Tap **Add videos** and choose local video files.
 2. Select a timeline tile. Use **Cut** to enter source start/end times (for example `1.250` seconds), then **Keep range** or **Delete range**. Deleting a middle range joins the retained pieces. Seek the preview for **Split**, **Trim start here**, or **Trim end here**.
 3. Tap the transition button on a timeline tile, or the **Transition** tab. Choose **Cut**, **Fade through black**, or **Fade through white**. The duration spans both sides of the boundary; short clips automatically shorten it. **Apply to every cut** uses the same setting throughout.
-4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits.
+4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits. For spoken captions, open **Subtitles → Generate subtitles from voice**, review/edit each cue, and choose its size and position.
 5. In **Music & song volume**, add a song, trim its source range, set its start time in the film, adjust volume/mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
-6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1 projects migrate in memory when opened; their files change only when saved.
+6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1/v2 projects migrate to schema 3 in memory when opened; their files change only when saved.
 7. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
 
 Retain the original media files. Saved projects reference content URIs; moving/removing files or revoking provider permissions may prevent reopening/export. Project JSON is not a portable media bundle. Uninstalling removes app-private projects. Unsaved edits and in-memory history do not survive process death.
 
 The app has no `INTERNET` permission, account, analytics, or cloud processing. A document provider may itself download a cloud file; select already-local files for offline editing. The build tools need internet for dependencies, not the installed editor.
+
+## Offline voice captions
+
+English speech recognition and its model are bundled in the APK. It works on local video audio without internet or microphone permission. First use unpacks ~71 MB into private storage; allow several hundred MB of working memory. Process one trimmed clip at a time, up to 10 minutes. Cancel/error/no-speech results preserve existing subtitles; successful regeneration is undoable.
+
+See [Local captions](docs/LOCAL_CAPTIONS.md) for usage, model provenance, privacy, resource limits and the device-validation caveat. Review generated text before sharing. SRT export, other languages and automatic punctuation are not included yet.
 
 ## Add your own features
 

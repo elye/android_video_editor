@@ -21,6 +21,8 @@
 | A single video lane plus one music bed is a useful first slice | Independent design decision | Proposed | Acceptance checklist and user feedback |
 | Media3 1.8.0 exposes composition effects, RGB matrices and audio-sequence gaps | Pinned source inspection: `VideoSampleExporter`, `RgbMatrix`, `EditedMediaItemSequence`, `ExoAssetLoaderVideoRenderer`, `PlaybackVideoGraphWrapper` | Observed API contract / high; not device verification | Build, matrix/PCM tests, pending device graph/export tests |
 | Colour-dip boundaries and finite music segments provide a bounded next slice | Independent design in response to transition/music/cutting request | Proposed behavior, implemented | Core timing/migration tests and device checklist |
+| A small English Vosk model is available for Android/RPi under Apache-2.0 | [Official model catalog](https://alphacephei.com/vosk/models), read 2026-10-31 | Documented / high | Official ZIP hashed; 14 weight/config/readme files packaged |
+| Vosk 0.3.75 exposes local PCM recognition and word timestamps | Pinned Maven source inspection: `Model`, `Recognizer`, `LibVosk` | Observed API / high; not recognition validation | PCM/parser tests; native device smoke test compiled, not run |
 
 Documentation can describe newer APIs. The implementation pins library versions and must compile against those versions rather than assuming snippets are compatible.
 
@@ -33,7 +35,9 @@ Documentation can describe newer APIs. The implementation pins library versions 
 - Boundary transitions are cuts or fade-through-black/white, with a requested duration of 0.1–3 seconds, shortened for small neighbors. They do not overlap footage, fade source audio or alter duration. Preview shows the selected clip's half; export applies the full dip in project time.
 - Preview only the selected clip, including visual edits, speed and original-audio volume. Solo song audition is separate; it plays the trimmed source at song volume. The full video/music mix, music offset and music fades are export-only and labelled accordingly.
 - Music has source trim, film start time, loop toggle, volume/mute and 0–10-second fade settings. Fade envelopes span the complete audible bed and shorten for short beds. Finite repeated segments stop at the film end; more than 1,000 repeats is rejected with an actionable error.
-- Save versioned project JSON atomically in app-private storage. Schema 2 migrates schema 1 in memory; legacy music duration is read from the actual local source. Merely opening a project does not rewrite its file. Unknown versions/effects/transitions fail closed. Invalid projects must not replace the current edit session.
+- Generate English subtitles from the selected clip's original first audio track, inside the trim, with no cloud service. Bundle the model, show progress/cancel, and apply only a successful nonempty result. Existing subtitles survive cancellation/errors/silence; regeneration prompts before replacement.
+- Store editable subtitle intervals in source milliseconds. Render their trim/speed-adjusted intervals in preview and MP4 export with configurable size/position. Reject overlapping or invalid cue times. Limit generation to 10 minutes and 500 cues per clip.
+- Save versioned project JSON atomically in app-private storage. Schema 3 migrates schemas 1/2 in memory; legacy music duration is read from the actual local source. Merely opening a project does not rewrite its file. Unknown versions/effects/transitions fail closed. Invalid projects must not replace the current edit session.
 - Export a snapshot through Media3 to private temporary storage, then publish to Movies/PocketCut using a pending MediaStore entry. On error, remove only this operation's partial artifacts. No success message until publishing finishes.
 - Encode H.264/AAC in MP4, use explicit 720p/1080p canvas dimensions, tone-map HDR to SDR, and fit content with letterboxing. Device codec limitations can cause failure; do not claim arbitrary input support.
 - Export stays attached to the editor ViewModel (survives rotation, not process death). Keep the app visible. A foreground export service/resumable queue is future work.
@@ -42,7 +46,7 @@ Documentation can describe newer APIs. The implementation pins library versions 
 
 The first-slice rows below are implemented in source and build-checked, not device-certified. See [VALIDATION.md](VALIDATION.md) for actual checks.
 
-| Feature | Evidence | v0.2 scope | Acceptance test |
+| Feature | Evidence | v0.3 scope | Acceptance test |
 | --- | --- | --- | --- |
 | Local video import and metadata | Proposed | Implemented | Pick two videos; reject an unreadable URI without losing edits |
 | Trim / split / reorder / duplicate / remove | Listing + proposed semantics | Implemented; exact source-time entry, keep/delete range, playhead trim; core tested | Confirm order/duration; delete final clip then Undo |
@@ -50,7 +54,8 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | Speed | Listing | Implemented fixed 0.5x–2x | Check exported duration and A/V sync |
 | Rotate / mirror | Documented Media3 capability | Implemented | Preview/export the same orientation |
 | Canvas | Proposed | Implemented 16:9, 9:16, 1:1; 720p/1080p | Inspect output dimensions; verify letterboxing |
-| Text | Listing | Implemented static per-clip caption | Text persists on reopen and appears in export |
+| Text | Listing | Implemented static per-clip text | Text persists on reopen and appears in export |
+| Offline voice subtitles | User request + Vosk/API evidence | Implemented English generation, editable timed cues, preview/export; core/PCM tests pass | Generate in airplane mode; review timing/text after trims, splits, speed changes and export |
 | Filters | Listing + Media3 | Implemented brightness, contrast, saturation, monochrome | Compare selected-clip preview with export |
 | Original audio | Proposed | Implemented; PCM gain tested | Export volume 0 and 1 variants |
 | Music bed | Proposed | Implemented trim, start offset, loop toggle, volume/mute, fades, solo audition; core/PCM tested | Compare trimmed ranges, repeats, gain and full-bed fades in export |
@@ -58,9 +63,9 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | MP4 export | Media3 docs | Implemented progress, cancellation and gallery publishing | Decode output on real Android hardware |
 | Boundary transitions | Proposed + Media3 API inspection | Implemented cuts and colour dips, per-boundary duration/apply-all; core/matrix tested | Compare black/white dip frames at nonzero trims and different speeds |
 | Keyframes / overlapping cross-dissolves / multi-video layers | Listing + product ambition | Planned | Separate timeline/rendering work |
-| Timed subtitles / stickers / voice-over / waveform | Product ambition | Planned | Extend model and UI with tested timing semantics |
+| SRT/VTT / stickers / voice-over / waveform | Product ambition | Planned | Extend model and UI with tested timing semantics |
 | Reverse / freeze / curves / LUT / chroma key / stabilization | Listing + product ambition | Planned | Dedicated decode/effect pipeline and performance work |
-| Captions / tracking / segmentation / generative AI | Listing | Planned, optional on-device models | Model licensing, quality and thermal budgets required |
+| Multilingual captions / tracking / segmentation / generative AI | Listing | Planned, optional on-device models | Model licensing, quality and thermal budgets required |
 | Templates / stock media / cloud / accounts | Product ambition | Out of first scope | No proprietary catalogs or network integrations copied |
 
 ## Next milestones
@@ -69,4 +74,5 @@ The first-slice rows below are implemented in source and build-checked, not devi
 2. Add whole-composition preview, thumbnails, waveform, timeline zoom and accessible frame-accurate trim controls.
 3. Extend the versioned model for overlapping tracks, cross-dissolves and timed overlays; add contract tests before UI.
 4. Introduce keyframe curves and render adapters, then optional licensed on-device ML features.
-5. Add foreground export jobs, crash recovery, portable project/media bundles and performance benchmarks.
+5. Validate offline speech accuracy, memory, codec timestamps and subtitle rendering on real devices; add additional models only with explicit language/resource support.
+6. Add foreground export jobs, crash recovery, portable project/media bundles and performance benchmarks.

@@ -54,8 +54,18 @@ object EffectCompiler {
         val timeline = TransitionTimeline(project)
         val index = project.clips.indexOfFirst { it.id == clip.id }
         require(index >= 0)
-        return videoEffects(clip, project.output) + if (timeline.windows.isEmpty()) emptyList() else
-            listOf(TransitionEffect(timeline, timeline.clipStartsMs[index], clip.speed))
+        val captions = CaptionTimeline(project)
+        return videoEffects(clip, project.output) + buildList {
+            if (captions.cues.isNotEmpty()) add(OverlayEffect(listOf(TimedCaptionOverlay(captions, project.output, captions.clipStartsMs[index], clip.speed))))
+            if (timeline.windows.isNotEmpty()) add(TransitionEffect(timeline, timeline.clipStartsMs[index], clip.speed))
+        }
+    }
+
+    fun compositionVideoEffects(project: Project): List<Effect> = buildList {
+        val captions = CaptionTimeline(project)
+        if (captions.cues.isNotEmpty()) add(OverlayEffect(listOf(TimedCaptionOverlay(captions, project.output))))
+        val transitions = TransitionTimeline(project)
+        if (transitions.windows.isNotEmpty()) add(TransitionEffect(transitions))
     }
 
     private fun compile(spec: EffectSpec): Effect {

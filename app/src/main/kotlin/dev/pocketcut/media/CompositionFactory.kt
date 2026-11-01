@@ -11,7 +11,6 @@ import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import dev.pocketcut.core.Project
 import dev.pocketcut.core.MusicPlan
-import dev.pocketcut.core.TransitionTimeline
 
 @androidx.annotation.OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -54,10 +53,9 @@ object CompositionFactory {
                 sequences.add(sequence.build())
             }
         }
-        val transitions = TransitionTimeline(project)
         return Composition.Builder(sequences)
-            // Apply after speed mapping in project time, not in per-item timestamp coordinates.
-            .setEffects(Effects(emptyList(), if (transitions.windows.isEmpty()) emptyList() else listOf(TransitionEffect(transitions))))
+            // Timed subtitles then transitions, after speed mapping in project time.
+            .setEffects(Effects(emptyList(), EffectCompiler.compositionVideoEffects(project)))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
     }

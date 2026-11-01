@@ -6,8 +6,9 @@
 Compose UI → EditorViewModel → immutable Project / ProjectHistory (:core)
                          ├── ProjectRepository → atomic app-private JSON
                          ├── MediaRepository → document grants and metadata
+                         ├── LocalCaptionTranscriber → MediaExtractor/MediaCodec → mono PCM16 → Vosk
                          └── ExportEngine → CompositionFactory → Media3 → MediaStore
-ClipPreview → EffectCompiler ← CompositionFactory
+ClipPreview → EffectCompiler / CaptionTimeline ← CompositionFactory
 ```
 
 - `:core` is Kotlin/JVM with no Android dependency: serializable project model, validation, timeline operations, effect schemas and bounded undo/redo.
@@ -22,7 +23,7 @@ ClipPreview → EffectCompiler ← CompositionFactory
 - Clip output duration is `(trimEndMs - trimStartMs) / speed`. Individual display values are rounded, but project duration sums unrounded values before rounding once. Transition windows use fractional milliseconds internally to avoid drift across many speed-adjusted clips. Export boundaries still vary by media sample/frame tolerances.
 - ExoPlayer's clipped media position is relative to the trim start. Split converts it to source time by adding `trimStartMs`; do **not** multiply by playback speed.
 - Only the Media3 adapter converts milliseconds to microseconds.
-- Visual order: rotation/mirror → fit to output canvas → color effects → caption → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
+- Visual order: rotation/mirror → fit to output canvas → color effects → static text → timed subtitles → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
 - Export speed uses Media3's linked audio/video speed effect. The video sequence forces audio so silent-first/mixed-audio clips can share a sequence. This experimental API is pinned to Media3 1.8.0 and requires device tests.
 - One finite video sequence determines export duration. `MusicPlan` expands the optional trimmed song into a finite sequence of explicitly clipped repeats, with an optional leading silent gap. The final repeat is shortened to the video end; non-looping songs can end sooner. A hard 1,000-segment limit prevents pathological allocation. Input gain is per track, with no limiter; summed signals may clip.
 - Output is H.264/AAC MP4, fit/letterboxed to a 16:9, 9:16 or 1:1 canvas. The short edge is 720 or 1080. HDR export is tone-mapped to SDR; preview tone mapping may differ by device/display.
@@ -66,13 +67,24 @@ Unknown effects fail closed instead of silently disappearing. Opening a newer pr
 - Project schema **2** additively migrates schema 1 in memory. Existing clip edits, captions, URIs and music volume remain intact; absent transitions become cuts. Legacy music duration remains unknown until `MediaRepository.resolveLegacyMusic` reads the actual local file. No saved JSON is rewritten merely by opening it.
 - Extend transitions by updating the typed model, blend/render mapping, timing tests and UI. An overlapping cross-dissolve cannot be implemented by simply adding another colour-dip enum case.
 
+## v0.3 local speech and timed subtitles
+
+- Project schema **3** additively migrates schemas 1 and 2. `VideoClip.captions` stores typed `CaptionCue` source intervals and text; `captionStyle` and `captionsEnabled` control display. No generic effect ID is added: timed cues are a dedicated model, not a static `caption` effect parameter. Unknown persisted fields still fail closed.
+- `SpeechResultParser` reads Vosk word timing; `CaptionBuilder` groups words by length, duration and silence. `Captions.validate` enforces sorted non-overlapping source intervals, text bounds and cue limits. A pre-write UTF-8 byte-size check prevents saving projects that cannot be reopened under the 2 MB limit.
+- `VideoSpeechDecoder` selects the first audio track, seeks with decoder preroll and streams decoded PCM. `SpeechPcmAdapter` clips by sample PTS, drops overlaps, fills timestamp gaps with silence, downmixes channels, and uses Media3 Sonic resampling to 16 kHz. Native recognition receives bounded PCM chunks; no intermediate audio file is created.
+- `OfflineSpeechModel` unpacks only bundled, checksum-pinned English weights into its own no-backup cache. `LocalCaptionTranscriber` runs on a worker dispatcher, checks cancellation/resource limits, and closes decoder, recognizer and model handles. Vosk/JNA are the only new runtime libraries; no network or microphone permission is added.
+- The editor locks mutation and removes media previews while generating captions. Only a successful nonempty result is applied as one undoable snapshot. Failure/cancel/silence preserves old cues. Regeneration confirms replacement of manual corrections. These jobs survive rotation, not process death.
+- `CaptionTimeline` intersects source cues with trims and maps them to project time at clip speed. Splits, duplication and ripple deletion preserve source cues; no manual retiming is necessary. Lookup is stateless for seeks and uses half-open intervals.
+- `TimedCaptionOverlay` wraps text into a cached bitmap with contrast backing and size/position controls. Preview adapts clipped source time to project time; export applies the same subtitle timeline at composition level after speed mapping and before transitions. Captions are burned into exported pixels, not a separate subtitle stream.
+- See [LOCAL_CAPTIONS.md](LOCAL_CAPTIONS.md) for model provenance, language/resource boundaries and engine extension contracts. Vosk's compiled/native presence does not establish recognition accuracy or runtime compatibility.
+
 ## Bigger feature additions
 
 Not every future feature fits an effect:
 
 - **Overlapping cross-dissolves / multiple video layers:** add track start times, overlap rules, composition/mixing logic and a whole-project preview adapter. Sequential clip order alone is insufficient.
 - **Keyframes:** add typed curves, interpolation rules and source/project time mapping. Validate and evaluate curves in `:core`, translate to Media3 transformations in `:app`.
-- **Timed captions:** introduce overlay intervals and positioning, then render per presentation timestamp; do not overload the current static caption string.
+- **Advanced subtitles:** add SRT/VTT import/export, word highlighting, subtitle translation or multiple language models through the dedicated cue model. Keep each model's license/provenance and do not introduce a cloud fallback.
 - **Voice-over / waveform:** add a recorded-media repository with explicit microphone permission requested only for recording.
 - **ML:** define cancellable local jobs, version/model provenance, licenses, memory/thermal budgets, and a user-visible fallback. Do not silently introduce a cloud dependency.
 - **Reliable background export:** move export ownership into a foreground service with a notification, journal active outputs, and add process-death cleanup/resume tests.
@@ -82,6 +94,6 @@ Not every future feature fits an effect:
 - Original files are never modified. Missing/revoked URIs fail visibly on import, project open or export.
 - `AtomicFile` protects project saves. Invalid JSON, newer versions, unknown effects and excessive file size are rejected. Listing leaves unreadable files untouched and reports their count.
 - Transformer is used on the main looper; metadata, project I/O and output copying use IO dispatchers. Cancellation stops transformation and cleans this operation's temporary output/pending gallery entry.
-- Preview pauses when the activity stops and releases when removed from composition. Video preview is removed during song audition and both are removed during export to avoid competing decoder resources. Audition ownership is outside the lazy music panel so scrolling does not restart playback.
+- Preview pauses when the activity stops and releases when removed from composition. Video preview is removed during song audition and both are removed during export or transcription to avoid competing decoder resources. Audition ownership is outside the lazy music panel so scrolling does not restart playback.
 - Export survives rotation through the ViewModel, not process termination. Abrupt process death may leave private cache files or an unpublished MediaStore entry; recovery/journaling is a production-hardening task.
 - In-memory history is bounded to 50 snapshots and is not persisted. Save before leaving. Draft caption text is committed only by Apply caption or its size control.

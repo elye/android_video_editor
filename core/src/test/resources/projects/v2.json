@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "id": "v2-fixture",
+  "name": "Before subtitles",
+  "clips": [{
+    "id": "original",
+    "uri": "content://video/1",
+    "name": "Video",
+    "sourceDurationMs": 10000,
+    "speed": 2.0,
+    "transitionToNext": {"kind": "FADE_WHITE", "durationMs": 800},
+    "effects": [{"type": "caption", "values": {"size": 36.0}, "text": "Static title"}]
+  }],
+  "music": {
+    "uri": "content://audio/1", "name": "Music", "volume": 0.2,
+    "sourceDurationMs": 12000, "trimStartMs": 1000, "trimEndMs": 5000,
+    "startAtMs": 2000, "loop": false, "fadeInMs": 500, "fadeOutMs": 1000
+  }
+}

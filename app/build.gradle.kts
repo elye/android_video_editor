@@ -11,11 +11,13 @@ android {
         applicationId = "dev.pocketcut"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
     }
     buildFeatures { compose = true }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/captionAssets"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -45,7 +47,15 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-effect:1.8.0")
+    implementation("com.alphacephei:vosk-android:0.3.75")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
 }
+
+val prepareCaptionModel by tasks.registering(Exec::class) {
+    inputs.file(rootProject.file("scripts/prepare_caption_model.py"))
+    outputs.dir(layout.buildDirectory.dir("generated/captionAssets"))
+    commandLine("python3", rootProject.file("scripts/prepare_caption_model.py").absolutePath)
+}
+tasks.named("preBuild") { dependsOn(prepareCaptionModel) }

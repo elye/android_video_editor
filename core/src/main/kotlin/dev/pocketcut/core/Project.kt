@@ -5,7 +5,7 @@ import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-const val PROJECT_VERSION = 2
+const val PROJECT_VERSION = 3
 const val MIN_CLIP_MS = 100L
 fun newId(): String = UUID.randomUUID().toString()
 
@@ -30,6 +30,9 @@ data class VideoClip(
     val mirrored: Boolean = false,
     val effects: List<EffectSpec> = emptyList(),
     val transitionToNext: TransitionSpec = TransitionSpec(),
+    val captions: List<CaptionCue> = emptyList(),
+    val captionsEnabled: Boolean = true,
+    val captionStyle: CaptionStyle = CaptionStyle(),
 ) {
     val sourceSpanMs: Long get() = trimEndMs - trimStartMs
     val outputDurationExactMs: Double get() = sourceSpanMs / speed.toDouble()
@@ -89,6 +92,7 @@ data class Project(
         require(id.matches(Regex("[a-zA-Z0-9-]{1,80}"))) { "Invalid project ID" }
         require(name.isNotBlank() && name.length <= 100) { "Project name must contain 1–100 characters" }
         require(clips.size <= 200) { "This version supports at most 200 clips" }
+        require(clips.sumOf { it.captions.size } <= 5_000) { "At most 5,000 subtitles per project" }
         require(clips.map { it.id }.distinct().size == clips.size) { "Duplicate clip IDs" }
         require(output.shortEdge in listOf(720, 1080)) { "Unsupported output resolution" }
         clips.forEach { clip ->
@@ -102,6 +106,7 @@ data class Project(
             require(clip.effects.map { it.type }.distinct().size == clip.effects.size) { "Duplicate effect type" }
             clip.effects.forEach(EffectCatalog::validate)
             clip.transitionToNext.validate()
+            Captions.validate(clip)
         }
         music?.validate()
     }
@@ -111,7 +116,9 @@ object ProjectCodec {
     private val json = Json { prettyPrint = true; encodeDefaults = true; ignoreUnknownKeys = false }
     fun encode(project: Project): String {
         project.validate()
-        return json.encodeToString(Project.serializer(), project)
+        val text = json.encodeToString(Project.serializer(), project)
+        require(text.toByteArray(Charsets.UTF_8).size <= 2_000_000) { "Project file exceeds the 2 MB limit" }
+        return text
     }
     fun decode(text: String): Project {
         require(text.length <= 2_000_000) { "Project file exceeds the 2 MB limit" }
@@ -119,7 +126,8 @@ object ProjectCodec {
         val version = if ("schemaVersion" !in document) 1 else
             requireNotNull(document["schemaVersion"]?.jsonPrimitive?.intOrNull) { "Invalid project version" }
         require(version in 1..PROJECT_VERSION) { "Unsupported project version $version. This app supports $PROJECT_VERSION." }
-        // Additive migration: absent transitions become cuts; v1 music keeps its volume/URI.
+        // Additive v1/v2 migration: absent subtitles are empty; other edits remain unchanged.
+        // Absent transitions become cuts; v1 music keeps its volume/URI.
         // Metadata is resolved in the Android adapter. Unknown fields/effects remain errors.
         val migrated = JsonObject(document + ("schemaVersion" to JsonPrimitive(PROJECT_VERSION)))
         return json.decodeFromJsonElement(Project.serializer(), migrated).also { it.validate() }

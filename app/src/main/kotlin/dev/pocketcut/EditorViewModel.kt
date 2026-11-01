@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import dev.pocketcut.core.*
 import dev.pocketcut.data.*
 import dev.pocketcut.media.ExportEngine
+import dev.pocketcut.speech.LocalCaptionTranscriber
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +21,9 @@ data class EditorState(
     val dirty: Boolean = false,
     val busy: Boolean = false,
     val exporting: Boolean = false,
+    val captioning: Boolean = false,
+    val captionProgress: Int? = null,
+    val captionStage: String = "",
     val progress: Int? = null,
     val exportStage: String = "",
     val exportedUri: Uri? = null,
@@ -27,7 +31,7 @@ data class EditorState(
     val savedProjects: List<SavedProject> = emptyList(),
 ) {
     val selected: VideoClip? get() = project.clips.find { it.id == selectedId }
-    val locked: Boolean get() = busy || exporting
+    val locked: Boolean get() = busy || exporting || captioning
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -36,9 +40,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = ProjectRepository(application)
     private val media = MediaRepository(application)
     private val exporter = ExportEngine(application)
+    private val transcriber = LocalCaptionTranscriber(application)
     private val mutableState = MutableStateFlow(EditorState(history.current))
     val state = mutableState.asStateFlow()
     private var exportJob: Job? = null
+    private var captionJob: Job? = null
 
     private fun refresh() = mutableState.update {
         it.copy(project = history.current,
@@ -147,4 +153,34 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun cancelExport() { exportJob?.cancel() }
+
+    fun generateCaptions() {
+        if (state.value.locked) return
+        val clip = state.value.selected ?: return
+        mutableState.update { it.copy(captioning = true, captionProgress = null, captionStage = "Checking source audio") }
+        captionJob = viewModelScope.launch {
+            try {
+                media.verifyAccess(listOf(clip.uri))
+                val cues = transcriber.transcribe(clip) { progress, stage ->
+                    mutableState.update { it.copy(captionProgress = progress, captionStage = stage) }
+                }
+                ensureActive()
+                if (cues.isEmpty()) {
+                    message("No speech detected. Existing subtitles were left unchanged.")
+                } else {
+                    history.apply(Timeline.update(history.current, clip.id) { it.copy(captions = cues, captionsEnabled = true) })
+                    refresh()
+                    message("Generated ${cues.size} English subtitles locally. Review the text, then save your project.")
+                }
+            } catch (e: CancellationException) {
+                message("Transcription cancelled; existing subtitles were left unchanged")
+                throw e
+            } catch (e: Exception) {
+                message("Could not generate subtitles: ${e.message ?: "unsupported audio"}. Existing subtitles were left unchanged.")
+            } finally {
+                mutableState.update { it.copy(captioning = false, captionProgress = null, captionStage = "") }
+            }
+        }
+    }
+    fun cancelCaptions() { captionJob?.cancel() }
 }

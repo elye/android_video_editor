@@ -40,7 +40,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var playhead by remember(state.selectedId) { mutableLongStateOf(0L) }
     var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
     var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
-    LaunchedEffect(state.exporting) { if (state.exporting) auditioning = false }
+    LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
     val enabled = !state.locked
@@ -60,16 +60,16 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             vm.consumeMessage()
         }
     }
-    DisposableEffect(state.exporting) {
+    DisposableEffect(state.exporting, state.captioning) {
         val window = (context as? Activity)?.window
-        if (state.exporting) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (state.exporting || state.captioning) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    BackHandler(enabled = state.dirty || state.exporting) {
-        if (state.exporting) vm.message("Cancel or finish the export before leaving") else request("exit")
+    BackHandler(enabled = state.dirty || state.exporting || state.captioning) {
+        if (state.exporting || state.captioning) vm.message("Cancel or finish the current operation before leaving") else request("exit")
     }
     // Keep audition owned by the screen, not a LazyColumn item that can be disposed on scroll.
-    if (auditioning && !state.exporting) state.project.music?.let { music ->
+    if (auditioning && !state.exporting && !state.captioning) state.project.music?.let { music ->
         MusicAudition(music, onStopped = { auditioning = false }, onError = vm::message)
     }
 
@@ -107,7 +107,18 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     TextButton(onClick = vm::save, enabled = enabled) { Text("Save") }
                 }
             }
-            if (state.exporting) {
+            if (state.captioning) {
+                item {
+                    Section("Generating local subtitles") {
+                        Text(state.captionStage)
+                        val progress = state.captionProgress
+                        if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else { LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth()); Text("$progress%") }
+                        Text("Your audio stays on this device. Keep the app open. Cancelling preserves existing subtitles.", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = vm::cancelCaptions) { Text("Cancel transcription") }
+                    }
+                }
+            } else if (state.exporting) {
                 item {
                     Section("Exporting your film") {
                         Text(state.exportStage)
@@ -202,7 +213,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.2 · Local editing, colour-dip transitions and music mixing. Overlapping cross-dissolves, advanced layers and AI tools are not included yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("PocketCut 0.3 · Local editing, offline English subtitles, colour-dip transitions and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
@@ -234,7 +245,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
 private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
     Section("Clip tools") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Cut", "Look", "Text", "Audio", "Transition").forEachIndexed { index, title ->
+            listOf("Cut", "Look", "Text", "Audio", "Transition", "Subtitles").forEachIndexed { index, title ->
                 FilterChip(selected = tab == index, onClick = { onTab(index) }, label = { Text(title) })
             }
         }
@@ -278,13 +289,14 @@ private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, ena
                 CommitSlider("Text size", caption.values.getValue("size"), 16f..72f, enabled) { size ->
                     vm.updateClip { Timeline.setEffect(it, caption.copy(values = mapOf("size" to size), text = text)) }
                 }
-                Text("Static lower-centre text for this entire clip. Keep lines short; timed subtitles are planned.", style = MaterialTheme.typography.bodySmall)
+                Text("Static lower-centre text for this entire clip. Use Subtitles to generate timed captions from voice.", style = MaterialTheme.typography.bodySmall)
             }
             3 -> {
                 CommitSlider("Original audio volume", clip.volume, 0f..1f, enabled, { "${(it * 100).toInt()}%" }) { volume -> vm.updateClip { it.copy(volume = volume) } }
                 FilterChip(selected = clip.volume == 0f, onClick = { vm.updateClip { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }, enabled = enabled, label = { Text("Mute original audio") })
             }
             4 -> TransitionControls(project, clip, enabled, vm)
+            5 -> CaptionControls(clip, enabled, vm)
         }
     }
 }

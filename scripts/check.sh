@@ -11,4 +11,5 @@ if [[ -z "${ANDROID_HOME:-}" && -d "$HOME/Library/Android/sdk" ]]; then
   export ANDROID_HOME="$HOME/Library/Android/sdk"
 fi
 python3 scripts/validate_skill.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_caption_model.py
 ./gradlew --no-daemon --no-watch-fs :core:test :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug "$@"
