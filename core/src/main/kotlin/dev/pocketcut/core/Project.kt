@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 const val PROJECT_VERSION = 5
+const val DEFAULT_PROJECT_NAME = "Untitled film"
 const val MAX_MUSIC_TRACKS = 200
 const val MIN_CLIP_MS = 100L
 fun newId(): String = UUID.randomUUID().toString()
@@ -108,7 +109,7 @@ data class OutputSettings(val canvas: Canvas = Canvas.LANDSCAPE, val shortEdge: 
 data class Project(
     val schemaVersion: Int = PROJECT_VERSION,
     val id: String = newId(),
-    val name: String = "Untitled film",
+    val name: String = DEFAULT_PROJECT_NAME,
     val clips: List<VideoClip> = emptyList(),
     val musicTracks: List<MusicTrack> = emptyList(),
     val output: OutputSettings = OutputSettings(),

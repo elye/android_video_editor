@@ -84,6 +84,15 @@ class ProjectHistory(initial: Project = Project(), private val limit: Int = 50) 
         if (future.isNotEmpty()) { past.addLast(current); current = future.removeLast() }
         return current
     }
+    /** A library rename isn't a timeline edit. Keep undo/redo and any separately edited title. */
+    fun renameSavedTitle(id: String, from: String, to: String) {
+        require(to.isNotBlank() && to.length <= 100)
+        if (from == to) return
+        fun relabel(p: Project) = if (p.id == id && p.name == from) p.copy(name = to) else p
+        current = relabel(current)
+        for (i in past.indices) past[i] = relabel(past[i])
+        for (i in future.indices) future[i] = relabel(future[i])
+    }
     fun reset(project: Project) {
         project.validate()
         current = project

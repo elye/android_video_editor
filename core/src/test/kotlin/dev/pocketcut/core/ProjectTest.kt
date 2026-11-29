@@ -68,6 +68,16 @@ class ProjectTest {
         repeat(3) { history.undo() }
         assertEquals("1", history.current.name)
     }
+    @Test fun `library rename follows the saved title through undo and redo but keeps a separate name draft`() {
+        val p = project(); val h = ProjectHistory(p)
+        val edited = p.selectCanvas(Canvas.SQUARE)
+        h.apply(edited); h.apply(edited.copy(name = "Draft")); h.undo()
+        h.renameSavedTitle(p.id, p.name, "New title")
+        assertEquals(edited.copy(name = "New title"), h.current)
+        assertEquals(p.copy(name = "New title"), h.undo())
+        assertEquals(edited.copy(name = "New title"), h.redo())
+        assertEquals(edited.copy(name = "Draft"), h.redo())
+    }
     @Test fun `reset clears history`() {
         val h = ProjectHistory(); h.apply(project()); h.reset(Project())
         assertFalse(h.canUndo); assertFalse(h.canRedo)

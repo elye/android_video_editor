@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -41,7 +40,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var showProjects by rememberSaveable { mutableStateOf(false) }
-    var pendingAction by remember { mutableStateOf<String?>(null) }
+    var pendingAction by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingOpenId by rememberSaveable { mutableStateOf<String?>(null) }
     var filmPosition by rememberSaveable(state.project.id) { mutableLongStateOf(0L) }
     val clock = remember(state.project.clips) { FilmClock(state.project.clips) }
     var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
@@ -77,7 +77,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     fun perform(action: String) {
         when (action) {
             "new" -> vm.newProject()
-            "open" -> { vm.listProjects(); showProjects = true }
+            "open" -> { pendingOpenId?.let(vm::load); pendingOpenId = null }
             "exit" -> (context as? Activity)?.finish()
         }
     }
@@ -113,7 +113,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             } },
             actions = {
                 TextButton(onClick = { request("new") }, enabled = enabled) { Text("New") }
-                TextButton(onClick = { request("open") }, enabled = enabled) { Text("Open") }
+                TextButton(onClick = { vm.listProjects(); showProjects = true }, enabled = enabled) { Text("Open") }
             },
         ) },
         bottomBar = {
@@ -134,36 +134,38 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     })
             }
         }) {
-            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            if (!state.exporting && !state.captioning && (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo)) {
-                item(key = "timeline") {
-                    val cursor = (seekRequest ?: filmPosition).coerceIn(0, state.project.durationMs)
-                    fun resetCursor(ms: Long) {
-                        auditioning = false; pausedAtFrame = false; filmPosition = ms
-                        seekRequest = ms.takeIf { vm.state.value.project.clips.isNotEmpty() }
+            // Keep a stable first list item: adding the timeline must neither scroll past it
+            // on import nor dispose the focused name field on its first edit.
+            item(key = "timeline") {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (!state.exporting && !state.captioning && (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo)) {
+                        val cursor = (seekRequest ?: filmPosition).coerceIn(0, state.project.durationMs)
+                        fun resetCursor(ms: Long) {
+                            auditioning = false; pausedAtFrame = false; filmPosition = ms
+                            seekRequest = ms.takeIf { vm.state.value.project.clips.isNotEmpty() }
+                        }
+                        LiveTimeline(state.project, state.selectedId, cursor, enabled, state.canUndo, state.canRedo,
+                            onUndo = { vm.undo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
+                            onRedo = { vm.redo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
+                            onSeek = { ms -> clock.displayedClip(ms)?.let { selectAt(it.id, ms) } },
+                            onEdit = { id, action, dest -> vm.editSegment(state.project, id, cursor, action, dest)?.let(::resetCursor) }, onJoin = { left, right -> editingJoin = left to right },
+                            musicLane = { window, width, line ->
+                                MusicLane(state.project.musicTracks, music, musicLayout, window, width, line, enabled,
+                                    onSelect = vm::selectMusic, onInspect = ::inspectMusic, onPick = ::openMusicLibrary,
+                                    onStart = { id, gap -> vm.updateMusic(id) { it.copy(startAtMs = gap) } },
+                                    onRemove = vm::removeMusic)
+                            })
                     }
-                    LiveTimeline(state.project, state.selectedId, cursor, enabled, state.canUndo, state.canRedo,
-                        onUndo = { vm.undo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
-                        onRedo = { vm.redo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
-                        onSeek = { ms -> clock.displayedClip(ms)?.let { selectAt(it.id, ms) } },
-                        onEdit = { id, action, dest -> vm.editSegment(state.project, id, cursor, action, dest)?.let(::resetCursor) }, onJoin = { left, right -> editingJoin = left to right },
-                        musicLane = { window, width, line ->
-                            MusicLane(state.project.musicTracks, music, musicLayout, window, width, line, enabled,
-                                onSelect = vm::selectMusic, onInspect = ::inspectMusic, onPick = ::openMusicLibrary,
-                                onStart = { id, gap -> vm.updateMusic(id) { it.copy(startAtMs = gap) } },
-                                onRemove = vm::removeMusic)
-                        })
-                }
-            }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = state.project.name,
-                        onValueChange = { value -> if (value.isNotBlank() && value.length <= 100) vm.change { it.copy(name = value) } },
-                        label = { Text(if (state.dirty) "Project · unsaved" else "Project") },
-                        singleLine = true, enabled = enabled, modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = vm::save, enabled = enabled) { Text("Save") }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.nameDraft, onValueChange = vm::editProjectName,
+                            label = { Text(if (state.dirty) "Project · unsaved" else "Project") },
+                            placeholder = { Text(DEFAULT_PROJECT_NAME) },
+                            singleLine = true, enabled = enabled, modifier = Modifier.weight(1f).testTag("project-name"),
+                        )
+                        TextButton(onClick = vm::save, enabled = enabled, modifier = Modifier.testTag("save-project")) { Text("Save") }
+                    }
                 }
             }
             if (state.captioning) {
@@ -268,26 +270,21 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             }
         } else LaunchedEffect(editingJoin) { editingJoin = null }
     }
-    if (showProjects) AlertDialog(
-        onDismissRequest = { showProjects = false }, title = { Text("Saved on this device") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (!state.busy && state.savedProjects.isEmpty()) item { Text("No saved projects yet. Use Save to keep your edits.") }
-                itemsIndexed(state.savedProjects, key = { _, project -> project.id }) { _, project ->
-                    TextButton(onClick = { showProjects = false; vm.load(project.id) }, enabled = enabled) {
-                        Text("${project.name} · ${project.clips} clips")
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { showProjects = false }) { Text("Close") } },
-    )
+    state.saveConflict?.let { conflict -> SaveConflictDialog(conflict, state.project.id,
+        onOverwrite = vm::confirmOverwrite, onSaveAs = vm::saveAs, onCancel = vm::dismissSaveConflict) }
+    if (showProjects) {
+        val pickerList = rememberLazyListState()
+        val rename = state.rename
+        if (rename != null) RenameProjectDialog(rename, enabled, vm::editRename, vm::confirmRename, vm::cancelRename)
+        else OpenProjectDialog(state.savedProjects, loading = state.busy, enabled = enabled, listState = pickerList,
+            onOpen = { id -> showProjects = false; pendingOpenId = id; request("open") },
+            onRename = vm::beginRename, onDismiss = { showProjects = false })
+    }
     pendingAction?.let { action -> AlertDialog(
-        onDismissRequest = { pendingAction = null }, title = { Text("Unsaved edits") },
+        onDismissRequest = { pendingAction = null; pendingOpenId = null }, title = { Text("Unsaved edits") },
         text = { Text("Save this project first if you want to keep these edits. Discarding will not change your source videos or existing saved project.") },
         confirmButton = { TextButton(onClick = { pendingAction = null; perform(action) }) { Text("Discard edits") } },
-        dismissButton = { TextButton(onClick = { pendingAction = null }) { Text("Keep editing") } },
+        dismissButton = { TextButton(onClick = { pendingAction = null; pendingOpenId = null }) { Text("Keep editing") } },
     ) }
 }
 

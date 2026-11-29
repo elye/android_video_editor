@@ -16,8 +16,12 @@ import kotlinx.coroutines.flow.update
 /** A picker result belongs to this edit snapshot and, for Replace, this exact music clip. */
 data class MusicPickerTarget(val snapshot: Project, val replaceId: String?, val pickingFile: Boolean = false)
 
+data class SavedProjectRename(val target: SavedProject, val name: String = target.name, val error: String? = null)
+
 data class EditorState(
     val project: Project,
+    val nameDraft: String = project.name,
+    val saveConflict: ProjectSaveResult.Conflict? = null,
     val selectedId: String? = null,
     val selectedMusicId: String? = null,
     val musicPicker: MusicPickerTarget? = null,
@@ -34,10 +38,11 @@ data class EditorState(
     val exportedUri: Uri? = null,
     val message: String? = null,
     val savedProjects: List<SavedProject> = emptyList(),
+    val rename: SavedProjectRename? = null,
 ) {
     val selected: VideoClip? get() = project.clips.find { it.id == selectedId }
     val selectedMusic: MusicTrack? get() = project.musicTracks.find { it.id == selectedMusicId }
-    val locked: Boolean get() = busy || exporting || captioning
+    val locked: Boolean get() = busy || exporting || captioning || saveConflict != null
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -52,13 +57,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var exportJob: Job? = null
     private var captionJob: Job? = null
 
-    private fun refresh() = mutableState.update {
-        it.copy(project = history.current,
+    private fun refresh(nameDraft: String? = null) = mutableState.update {
+        val draft = nameDraft ?: if (it.project.name != history.current.name || it.project.id != history.current.id) history.current.name else it.nameDraft
+        it.copy(project = history.current, nameDraft = draft,
             selectedId = it.selectedId?.takeIf { id -> history.current.clips.any { clip -> clip.id == id } }
                 ?: history.current.clips.firstOrNull()?.id,
             selectedMusicId = it.selectedMusicId?.takeIf { id -> history.current.musicTracks.any { track -> track.id == id } }
                 ?: history.current.musicTracks.firstOrNull()?.id,
-            canUndo = history.canUndo, canRedo = history.canRedo, dirty = history.current != savedSnapshot)
+            canUndo = history.canUndo, canRedo = history.canRedo, dirty = history.current != savedSnapshot || draft != savedSnapshot.name)
     }
     fun message(value: String) { mutableState.update { it.copy(message = value) } }
     fun consumeMessage() { mutableState.update { it.copy(message = null) } }
@@ -185,13 +191,78 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             applyPickedMusic(target, media.music(uri))
         }
     }
-    fun save() = withBusy {
-        val snapshot = history.current
-        repository.save(snapshot)
-        savedSnapshot = snapshot
-        refresh()
-        message("Project saved on this device")
+    fun editProjectName(value: String) {
+        if (state.value.locked || value.length > 100) return
+        // The text field can be empty, but export, edit history and the project codec always see a valid name.
+        history.apply(history.current.copy(name = value.ifBlank { DEFAULT_PROJECT_NAME }))
+        refresh(nameDraft = value)
     }
+
+    fun save() = saveNamed(state.value.nameDraft)
+    fun dismissSaveConflict() { mutableState.update { it.copy(saveConflict = null) } }
+    fun confirmOverwrite() {
+        val conflict = state.value.saveConflict ?: return
+        val target = conflict.existing ?: return
+        dismissSaveConflict()
+        saveNamed(conflict.name, overwrite = target)
+    }
+    fun saveAs(name: String) {
+        if (state.value.saveConflict == null) return
+        dismissSaveConflict()
+        saveNamed(name, copyOnly = true)
+    }
+
+    private fun saveNamed(name: String, overwrite: Project? = null, copyOnly: Boolean = false) = withBusy {
+        when (val result = repository.save(history.current, name, overwrite)) {
+            is ProjectSaveResult.Conflict -> mutableState.update {
+                // A failed Save a copy must not offer to replace a different project instead.
+                it.copy(saveConflict = if (copyOnly) result.copy(existing = null) else result)
+            }
+            is ProjectSaveResult.Saved -> {
+                val saved = result.project
+                // Don't let Undo on a newly activated copy point the editor back to the original file.
+                if (saved.id != history.current.id) history.reset(saved) else history.apply(saved)
+                savedSnapshot = saved
+                refresh(nameDraft = saved.name)
+                message("Saved “${saved.name}” on this device")
+            }
+        }
+    }
+    fun beginRename(target: SavedProject) {
+        if (!state.value.locked && target in state.value.savedProjects) {
+            mutableState.update { it.copy(rename = SavedProjectRename(target)) }
+        }
+    }
+    fun editRename(name: String) {
+        if (!state.value.locked && name.length <= 100) mutableState.update { it.copy(rename = it.rename?.copy(name = name, error = null)) }
+    }
+    fun cancelRename() { if (!state.value.busy) mutableState.update { it.copy(rename = null) } }
+
+    fun confirmRename() = withBusy {
+        val draft = state.value.rename ?: return@withBusy
+        val row = try { repository.rename(draft.target, draft.name) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            mutableState.update { it.copy(rename = draft.copy(error = e.message ?: "Could not rename this project")) }
+            // A stale row may have changed since the picker opened. Cancel should return to a fresh list.
+            if (e is IllegalStateException) {
+                val listing = repository.list()
+                mutableState.update { it.copy(savedProjects = listing.projects) }
+            }
+            return@withBusy
+        }
+        if (row.id == savedSnapshot.id && row.id == history.current.id) {
+            val oldName = savedSnapshot.name
+            val editorDraft = state.value.nameDraft
+            history.renameSavedTitle(row.id, oldName, row.name)
+            savedSnapshot = savedSnapshot.copy(name = row.name)
+            refresh(nameDraft = if (editorDraft == oldName) row.name else editorDraft)
+        }
+        mutableState.update { s -> s.copy(rename = null, savedProjects = s.savedProjects.map {
+            if (it.id == row.id) row else it
+        }.sortedByDescending { it.modifiedAt }) }
+    }
+
     fun listProjects() = withBusy {
         val listing = repository.list()
         mutableState.update { it.copy(savedProjects = listing.projects) }
@@ -202,7 +273,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         media.verifyAccess((project.clips.map { it.uri } + project.musicTracks.map { it.uri }).distinct())
         history.reset(project); savedSnapshot = project
         mutableState.update { it.copy(selectedId = project.clips.firstOrNull()?.id, selectedMusicId = project.musicTracks.firstOrNull()?.id, musicPicker = null, exportedUri = null) }
-        refresh()
+        refresh(nameDraft = project.name)
     }
     fun export() {
         if (state.value.locked || history.current.clips.isEmpty()) return
