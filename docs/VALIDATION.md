@@ -1,5 +1,18 @@
 # Validation record
 
+## v0.5.1: independent timeline scrolling
+
+- `bash scripts/check.sh --offline` passed: 102 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint. The 0.5.1 debug APK (code 10) passed signature and alignment checks.
+- All 26 Android instrumentation tests passed on the isolated API 35 arm64 AVD at 720×1600, density 220. The three timeline gesture tests also passed at 720×1280, density 320 (360 dp wide). Real swipes moved each viewport without moving the other, seeking the paused player, changing clip selection or editing the project. During playback browsing left the film running until an explicit tap.
+- With a 13 s film at 1×, the footage window was panned to 5–13 s and the ruler to an earlier range. Tapping the same horizontal fraction in the two rows sought the different expected film times. The independent centers survived activity recreation; Split hit the expected source time after seeking on the ruler. Follow playhead realigned both windows without changing film time. Tests also cover music/joins following footage, Fit absorbing swipes without seeking, and playhead-handle scrubbing and drag reorder. Evidence: `app/build/reports/independent-scroll-api35/`. No physical device was used.
+
+## v0.5.0: live timeline editing
+
+- `bash scripts/check.sh --offline` passed: 101 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint. Debug APK: version 0.5.0, code 9. Schema remains 4.
+- All 25 Android instrumentation tests passed on the isolated API 35 arm64 AVD at 720×1600, density 220. The two new gesture tests also passed at 720×1280, density 320 (360 dp wide). Starting with a trimmed 2× clip, the tests tap the filmstrip and drag the ruler to split twice, remove the middle piece, undo/redo, long-press and drag to reorder, move to an explicit position, trim both edges, remove the last clip and undo. No vertical scroll to the inspector. A music test checks playback advancing the line, a swipe pausing and seeking across a join, placing and removing a music bed, undo and seeking in Fit view.
+- Repeated cross-clip scrubs exposed a buffering stall past a short, non-looping music track. The graph now pads that track with explicit silence to film end; seek requests are coalesced during buffering. Five consecutive focused scrub runs passed after these changes. Thumbnail decoding stays off the UI thread, and bitmap publication explicitly returns to Main.
+- Manual edited export on the AVD: opened a saved synthetic 8.010 s red/blue film, split twice, removed the 1.018 s middle piece, moved blue to position one, set music start to 1.003 s on the lane, and exported. Timeline duration: 6.992 s. `ffprobe`: 1280×720 H.264 (6.969 s), AAC (6.999 s). Decoded pixels were blue at 2 s and red at 5 s; in the blue shot, average audio level was −91.0 dB before the music start and −30.3 dB after. Screenshots, test logs and `timeline-cut-export.mp4` are in `app/build/reports/live-timeline-api35/`. Physical touch hardware and multi-video compositing were not tested or claimed.
+
 ## v0.4.4: full-screen picture coverage
 
 - Reproduced on 0.4.3 with a rotation-tagged portrait clip fitted inside an existing 16:9 canvas: even with Fill selected, both side samples in a landscape window were `#000000`. Separately, with Android ignoring orientation requests, window-manager diagnostics showed a 720×540 compatibility window inside a 720×1600 display. These are distinct from borders encoded in source pixels.

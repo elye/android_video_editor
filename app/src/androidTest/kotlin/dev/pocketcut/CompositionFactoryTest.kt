@@ -34,6 +34,12 @@ class CompositionFactoryTest {
         assertEquals(1_000L, finalClip.startPositionMs)
         assertEquals(2_000L, finalClip.endPositionMs)
     }
+    @Test fun shortMusicHasSeekableSilenceToTheEndOfTheVideo() {
+        val p = project().copy(music = MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1000,
+            startAtMs = 2000, loop = false))
+        val lane = CompositionFactory.create(p).sequences[1].editedMediaItems
+        assertEquals(listOf(2_000_000L, 1_000_000L, 5_000_000L), lane.map { it.durationUs })
+    }
     @Test fun musicAfterFilmEndCreatesNoAdditionalSequence() {
         val p = project().copy(music = MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1_000, startAtMs = 10_000))
         assertEquals(1, CompositionFactory.create(p).sequences.size)

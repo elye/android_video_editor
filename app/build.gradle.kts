@@ -11,8 +11,8 @@ android {
         applicationId = "dev.pocketcut"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.4"
+        versionCode = 10
+        versionName = "0.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
     }

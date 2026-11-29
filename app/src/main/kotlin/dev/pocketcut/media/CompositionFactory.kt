@@ -46,6 +46,10 @@ object CompositionFactory {
                             music.volume, plan.durationMs, segment.offsetInBedMs, music.fadeInMs, music.fadeOutMs,
                         )), emptyList())).build())
                 }
+                // A scrub may seek every sequence well past a short, non-looping song. Give
+                // the audio lane a seekable silent tail rather than landing beyond its timeline.
+                val tailMs = project.durationMs - plan.startAtMs - plan.durationMs
+                if (tailMs > 0) sequence.addGap(tailMs * 1_000)
                 sequences.add(sequence.build())
             }
         }

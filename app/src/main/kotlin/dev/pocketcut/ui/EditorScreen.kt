@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -25,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -60,6 +58,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         vm.select(id)
         auditioning = false
         pausedAtFrame = false
+        filmPosition = filmMs
         seekRequest = filmMs
     }
 
@@ -117,11 +116,30 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         EditorWorkspace(padding, immersive, state.project.output, editorList, preview = { modifier ->
             if (showFilm) key(state.project.id) {
                 FilmPreview(state.project, clock.displayedClip(filmPosition), immersive, modifier, onExpand = { expanded = !expanded },
-                    initialPosition = { filmPosition }, seekMs = seekRequest, onSeekHandled = { seekRequest = null },
-                    onPosition = { ms, paused -> filmPosition = ms; pausedAtFrame = paused })
+                    initialPosition = { filmPosition }, seekMs = seekRequest, onSeekHandled = { if (seekRequest == it) seekRequest = null },
+                    onPosition = { ms, paused ->
+                        if (seekRequest == null || seekRequest == ms) { filmPosition = ms; pausedAtFrame = paused }
+                    })
             }
         }) {
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (!state.exporting && !state.captioning && (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo)) {
+                item(key = "timeline") {
+                    val cursor = (seekRequest ?: filmPosition).coerceIn(0, state.project.durationMs)
+                    fun resetCursor(ms: Long) {
+                        auditioning = false; pausedAtFrame = false; filmPosition = ms
+                        seekRequest = ms.takeIf { vm.state.value.project.clips.isNotEmpty() }
+                    }
+                    LiveTimeline(state.project, state.selectedId, cursor, enabled, state.canUndo, state.canRedo,
+                        onUndo = { vm.undo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
+                        onRedo = { vm.redo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
+                        onSeek = { ms -> clock.displayedClip(ms)?.let { selectAt(it.id, ms) } },
+                        onEdit = { id, action, dest -> vm.editSegment(state.project, id, cursor, action, dest)?.let(::resetCursor) }, onJoin = { left, right -> editingJoin = left to right },
+                        onPickMusic = { musicPicker.launch(arrayOf("audio/*")) },
+                        onStartMusic = { vm.change { it.copy(music = it.music?.copy(startAtMs = cursor)) } },
+                        onRemoveMusic = { auditioning = false; vm.change { it.copy(music = null) } })
+                }
+            }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -166,46 +184,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
                 if (auditioning) item { TextButton(onClick = { auditioning = false }) { Text("Stop song audition · Return to film") } }
-                if (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo) {
-                    item(key = "timeline") {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("TIMELINE · ${formatTime(state.project.durationMs)}", style = MaterialTheme.typography.labelLarge)
-                            Row {
-                                TextButton(onClick = vm::undo, enabled = enabled && state.canUndo) { Text("Undo") }
-                                TextButton(onClick = vm::redo, enabled = enabled && state.canRedo) { Text("Redo") }
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(state.project.clips, key = { _, clip -> clip.id }) { index, clip ->
-                                val selected = state.selectedId == clip.id
-                                Card(
-                                    onClick = { clock.startMs(clip.id)?.let { selectAt(clip.id, it) } }, enabled = enabled,
-                                    colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-                                    modifier = Modifier.width(152.dp),
-                                ) {
-                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        SourceThumbnail(clip.uri, clip.trimStartMs, Modifier.fillMaxWidth().height(64.dp))
-                                        Text("CLIP ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                        Text(clip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                        Text("${formatTime(clip.outputDurationMs)} · ${clip.speed}x", style = MaterialTheme.typography.bodySmall)
-                                        state.project.clips.getOrNull(index + 1)?.let { next ->
-                                            OutlinedButton(onClick = { editingJoin = clip.id to next.id }, enabled = enabled,
-                                                contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                                Text("Transition: ${clip.transitionToNext.kind.label}", style = MaterialTheme.typography.labelMedium)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
                 state.selected?.let { clip ->
-                    item(key = "review") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TimelineReview(state.project.clips, clip, enabled) { target, filmMs -> selectAt(target.id, filmMs) }
-                        }
-                    }
                     item(key = "inspector") {
                         val playhead = if (pausedAtFrame && seekRequest == null) clock.relativeSourceMs(clip.id, filmPosition) else null
                         key(clip.id) { ClipInspector(state.project, clip, playhead, enabled, inspectorTab, { inspectorTab = it }, vm) }
@@ -241,7 +220,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.4 · Local editing, clip motion, offline English subtitles and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("PocketCut 0.5 · Timeline editing, clip motion, offline English subtitles and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
@@ -350,6 +329,7 @@ private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long?, en
                 Text("Static lower-centre text for this entire clip. Use Subtitles to generate timed captions from voice.", style = MaterialTheme.typography.bodySmall)
             }
             3 -> {
+                ClipWaveform(clip)
                 CommitSlider("Original audio volume", clip.volume, 0f..1f, enabled, { "${(it * 100).toInt()}%" }) { volume -> vm.updateClip { it.copy(volume = volume) } }
                 FilterChip(selected = clip.volume == 0f, onClick = { vm.updateClip { it.copy(volume = if (it.volume == 0f) 1f else 0f) } }, enabled = enabled, label = { Text("Mute original audio") })
             }

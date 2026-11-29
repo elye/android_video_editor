@@ -60,6 +60,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         try { history.apply(edit(history.current)); refresh() }
         catch (e: Exception) { message(e.message ?: "This edit could not be applied") }
     }
+    /** Apply exactly one undo entry. Never use a stale strip's selection after an import or project change. */
+    fun editSegment(snapshot: Project, selectedId: String, filmMs: Long, action: SegmentAction, toIndex: Int): Long? {
+        if (state.value.locked || history.current !== snapshot) return null
+        return try {
+            val result = SegmentEditor(snapshot, selectedId, filmMs).apply(action, toIndex)
+            history.apply(result.project)
+            mutableState.update { it.copy(selectedId = result.selectedId) }; refresh()
+            result.positionMs
+        } catch (e: IllegalArgumentException) { message(e.message ?: "Cannot edit this segment"); null }
+    }
+
     fun updateClip(edit: (VideoClip) -> VideoClip) {
         val id = state.value.selectedId ?: return
         change { Timeline.update(it, id, edit) }

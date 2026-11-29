@@ -42,24 +42,24 @@ class TimelineTransitionUiTest {
                 vm.change { it.copy(clips = listOf(first, second)) }; vm.select(second.id)
             } }
             ui.onNodeWithTag("editor-list").performScrollToKey("timeline")
-            ui.onNodeWithText("Transition: Cut").performScrollTo().performTouchInput { click() }
+            ui.onNodeWithContentDescription("Transition: Cut, clips 1 and 2").performTouchInput { click() }
             ui.onNodeWithText("Edit transition").assertIsDisplayed()
             ui.onNodeWithText("Clip 1: red.mp4").assertIsDisplayed()
             ui.onNodeWithText("Clip 2: blue.mp4").assertIsDisplayed()
             ui.onNodeWithText("Fade through white").performClick()
             ui.onNodeWithText("Cancel").performClick()
-            ui.onNodeWithText("Transition: Cut").assertIsDisplayed().performTouchInput { click() }
+            ui.onNodeWithContentDescription("Transition: Cut, clips 1 and 2").assertIsDisplayed().performTouchInput { click() }
             ui.onNodeWithText("Fade through black").performClick()
             ui.onNodeWithText("Apply").performClick()
             ui.onNodeWithText("Edit transition").assertDoesNotExist()
-            ui.onNodeWithText("Transition: Fade through black").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Transition: Fade through black, clips 1 and 2").assertIsDisplayed()
             ui.runOnIdle {
                 assertEquals(second.id, vm.state.value.selectedId)
                 assertEquals(TransitionKind.FADE_BLACK, vm.state.value.project.clips.first().transitionToNext.kind)
                 assertEquals(TransitionKind.NONE, vm.state.value.project.clips.last().transitionToNext.kind)
                 vm.undo()
             }
-            ui.onNodeWithText("Transition: Cut").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Transition: Cut, clips 1 and 2").assertIsDisplayed()
         } finally { fixtures.forEach { resolver.delete(it, null, null) } }
     }
 }

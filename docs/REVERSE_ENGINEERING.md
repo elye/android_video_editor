@@ -46,10 +46,10 @@ Documentation can describe newer APIs. The implementation pins library versions 
 
 The first-slice rows below are implemented in source and build-checked, not device-certified. See [VALIDATION.md](VALIDATION.md) for actual checks.
 
-| Feature | Evidence | v0.4 scope | Acceptance test |
+| Feature | Evidence | Current scope | Acceptance test |
 | --- | --- | --- | --- |
 | Local video import and metadata | Proposed | Implemented | Pick two videos; reject an unreadable URI without losing edits |
-| Trim / split / reorder / duplicate / remove | Listing + proposed semantics | Implemented; exact source-time entry, keep/delete range, playhead trim; core tested | Confirm order/duration; delete final clip then Undo |
+| Trim / split / reorder / duplicate / remove | Listing + proposed semantics | On-strip split, select, remove, trim to line, drag reorder or move to position; exact source-time range inspector retained | Confirm order/duration; delete final clip then Undo |
 | Undo / redo | Proposed | Implemented; core tested, bounded in-memory history | Undo a split; redo it; a new edit clears redo |
 | Speed | Listing | Implemented fixed 0.5x–2x | Check exported duration and A/V sync |
 | Rotate / mirror | Documented Media3 capability | Implemented | Preview/export the same orientation |
@@ -59,11 +59,11 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | Filters | Listing + Media3 | Implemented brightness, contrast, saturation, monochrome | Compare the clip's appearance in film preview with export |
 | Original audio | Proposed | Implemented; PCM gain tested | Export volume 0 and 1 variants |
 | Whole-film preview | Requested; Media3 experimental `CompositionPlayer` | Inline player; full-screen match-video, portrait, landscape or follow-device orientation. Fill scales the active picture instead of its padded canvas; optional 1–4× zoom crops borders in the source. Fit retains export framing. API 35 verifies two-clip playback, same player and position through expand/collapse, paused pixels and Back. Physical-device parity unverified | Play two distinct clips across the join; seek, hear the mix and return to editing without export |
-| Music bed | Proposed | Implemented trim, start offset, loop toggle, volume/mute, fades, solo audition; core/PCM tested | Compare trimmed ranges, repeats, gain and full-bed fades in export |
+| Music bed | Proposed | Time-aligned music lane with add, start at playhead, replace and remove; inspector supports trim, loop, gain, fades and audition | Compare trimmed ranges, repeats, gain and full-bed fades in export |
 | Projects | Proposed | Implemented local named saves and reopen | Reopen after process restart; fail clearly on revoked grants |
 | MP4 export | Media3 docs | Implemented progress, cancellation and gallery publishing | Decode output on real Android hardware |
-| Boundary transitions | Proposed + Media3 API inspection | Timeline-card chooser names both clips; Apply edits that join, Cancel discards the draft. The inspector still supports apply-all. API 35 tap/apply/cancel/undo test passed. | Compare black/white dip frames at nonzero trims and different speeds |
-| Timeline review | Requested | Implemented film-time thumbnail strip, 1×–8× zoom, tap-to-seek and selected-clip source waveform | API 35: cross-clip seek and waveform; test audible AAC and no-track clips |
+| Boundary transitions | Proposed + Media3 API inspection | Timeline join diamond opens a chooser naming both clips; Apply edits that join, Cancel discards the draft. The inspector still supports apply-all. API 35 tap/apply/cancel/undo test passed. | Compare black/white dip frames at nonzero trims and different speeds |
+| Timeline review | Requested | Independently pannable thumbnails and time ruler, tap-to-seek in either row, draggable ruler playhead, Follow playhead, Fit and 1×–8× zoom; music aligned with footage and source waveform in Audio | API 35: cross-clip seek and waveform; test audible AAC and no-track clips |
 | Frame trim | Requested | Actual source presentation timestamps with accessible previous/next and apply-start/end controls | API 35 VFR/B-frame fixtures, exact thumbnail pixels, non-keyframe lookup, cancellation and nonseekable source |
 | Clip motion | Requested | Two editable source-time keyframes; pan, zoom and easing; schema 4 | API 35 selected/film playback and decoded MP4 pixels across a trim, a preceding clip and a speed change |
 | Manual subtitles / SRT | Requested | Add timed cues and import/export selected-clip SRT locally | API 35 picker round trip; caption visible in preview and MP4 with music and white dip |

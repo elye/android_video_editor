@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
 @androidx.annotation.OptIn(UnstableApi::class, ExperimentalApi::class)
 @Composable
 internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: Boolean, modifier: Modifier, onExpand: () -> Unit,
-    initialPosition: () -> Long, seekMs: Long?, onSeekHandled: () -> Unit, onPosition: (Long, Boolean) -> Unit) {
+    initialPosition: () -> Long, seekMs: Long?, onSeekHandled: (Long) -> Unit, onPosition: (Long, Boolean) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val report by rememberUpdatedState(onPosition)
@@ -113,16 +113,20 @@ internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: 
         val film = player ?: return@LaunchedEffect
         while (true) {
             if (film.isPlaying) report(film.currentPosition.coerceAtLeast(0), false)
-            delay(200)
+            delay(if (film.isPlaying) 66 else 200) // Follow the film clock without polling a paused decoder at display rate.
         }
     }
     LaunchedEffect(player, seekMs) {
         val film = player ?: return@LaunchedEffect
         if (seekMs != null) {
             film.pause()
+            // Coalesce drag updates while Media3 is preparing the previous decoded frame. A
+            // newer LaunchedEffect cancels this wait, so the final release position always wins.
+            while (film.playbackState == Player.STATE_BUFFERING && film.playerError == null) delay(16)
+            if (film.playerError != null) { onSeekHandled(seekMs); return@LaunchedEffect }
             film.seekTo(seekMs.coerceIn(0, project.durationMs))
             report(film.currentPosition.coerceAtLeast(0), film.playbackState == Player.STATE_READY && film.playerError == null)
-            onSeekHandled()
+            onSeekHandled(seekMs)
         }
     }
     Box(modifier.background(Color.Black).clipToBounds()) {
