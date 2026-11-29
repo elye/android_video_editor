@@ -14,7 +14,7 @@ Main direct dependencies:
 | AndroidX Compose BOM | 2025.05.01 | Apache-2.0 for the AndroidX libraries |
 | AndroidX Activity | 1.10.1 | Apache-2.0 |
 | AndroidX Lifecycle | 2.9.1 | Apache-2.0 |
-| AndroidX Media3 | 1.8.0 | Apache-2.0 |
+| AndroidX Media3 | 1.10.1 | Apache-2.0 |
 | Vosk Android | 0.3.75 | Apache-2.0 |
 | Vosk small US English model | vosk-model-small-en-us-0.15 | Apache-2.0 |
 | JNA (Vosk dependency) | 5.18.1 | Apache-2.0 option of dual Apache-2.0 / LGPL-2.1 |

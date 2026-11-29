@@ -2,7 +2,6 @@ package dev.pocketcut.media
 
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
@@ -18,26 +17,20 @@ object CompositionFactory {
         project.validate()
         require(project.clips.isNotEmpty()) { "Add at least one video before exporting" }
         val items = project.clips.map { clip ->
-            val audio = mutableListOf<AudioProcessor>(VolumeProcessor(clip.volume))
-            val video = EffectCompiler.videoEffects(clip, project.output).toMutableList()
-            if (clip.speed != 1f) {
-                val linked = Effects.createExperimentalSpeedChangingEffect(object : SpeedProvider {
-                    override fun getSpeed(timeUs: Long): Float = clip.speed
-                    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
-                })
-                audio.add(linked.first)
-                video.add(linked.second)
-            }
-            EditedMediaItem.Builder(EffectCompiler.mediaItem(clip))
+            val item = EditedMediaItem.Builder(EffectCompiler.mediaItem(clip))
                 .setDurationUs(clip.sourceDurationMs * 1_000)
-                .setEffects(Effects(audio, video)).build()
+                .setEffects(Effects(listOf(VolumeProcessor(clip.volume)), EffectCompiler.videoEffects(clip, project.output)))
+            if (clip.speed != 1f) item.setSpeed(object : SpeedProvider {
+                override fun getSpeed(timeUs: Long): Float = clip.speed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+            })
+            item.build()
         }
-        val sequences = mutableListOf(EditedMediaItemSequence.Builder(items)
-            .experimentalSetForceAudioTrack(true).build())
+        val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
         project.music?.let { music ->
             val plan = MusicPlan.create(music, project.durationMs)
             if (plan.segments.isNotEmpty()) {
-                val sequence = EditedMediaItemSequence.Builder().experimentalSetForceAudioTrack(true)
+                val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
                 if (plan.startAtMs > 0) sequence.addGap(plan.startAtMs * 1_000)
                 plan.segments.forEach { segment ->
                     val mediaItem = MediaItem.Builder().setUri(music.uri)
@@ -45,6 +38,8 @@ object CompositionFactory {
                             .setStartPositionMs(segment.sourceStartMs).setEndPositionMs(segment.sourceEndMs).build())
                         .build()
                     sequence.addItem(EditedMediaItem.Builder(mediaItem)
+                        // CompositionPlayer requires the full source duration, not this repeat's trimmed duration.
+                        .setDurationUs(requireNotNull(music.sourceDurationMs) * 1_000)
                         .setRemoveVideo(true)
                         .setEffects(Effects(listOf(EnvelopeVolumeProcessor(
                             music.volume, plan.durationMs, segment.offsetInBedMs, music.fadeInMs, music.fadeOutMs,

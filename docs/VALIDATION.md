@@ -1,8 +1,27 @@
 # Validation record
 
-Date: 2026-10-31, updated for v0.3.0 / project schema 3. Host: macOS arm64, Java 17, Android SDK 35, Gradle 8.14.2.
+## v0.4.0 timeline review and animation (2026-11-29)
 
-## Checks actually run
+**Build:** macOS arm64, Java 17, compile SDK 36, target 35, min 29, Media3 1.10.1, project schema 4. `bash scripts/check.sh --offline` passed: 88 core and 34 app JVM tests (122 total; no failures or skips), 5 Python packaging tests, app/test APKs and lint. Lint had no errors. Development build, not a Play release.
+
+**Android:** all 15 instrumentation tests passed on the dedicated API 35 arm64 Pixel Tablet emulator. These include real VFR/B-frame source index and exact-frame colour checks, decoded waveform/no-track cases, a multi-clip colour join, motion pixels in selected/film playback and decoded export, and subtitles with a transition and music. The emulator used an isolated AVD and ADB server; no installation on a personal device. Physical hardware and full TalkBack testing are outstanding.
+
+**Editor workflow:** picked synthetic red/audible and blue/silent videos, viewed source thumbnails and the measured waveform, changed timeline zoom and tapped a film-time thumbnail to select/seek the second clip. In the frame inspector applied a nonzero source trim. Imported one local SRT cue and exported a new SRT with the same text and source timestamps. Added a 0.6 s white dip and local looping AAC music at 35%, saved, reopened, previewed, exported and decoded the MP4. The preview and exported red shot both displayed “PocketCut review”; the transition frame at 4.01 s averaged RGB (203, 204, 254), followed by blue (0, 0, 253) at 4.42 s. At 6 s, inside the originally silent clip, exported audio measured −30.4 dB mean over 0.6 s. Output was 1280×720 H.264 (7.987 s) with AAC (8.044 s). This is not a sample-accurate A/V sync or perceptual-quality certification.
+
+**Regressions found and fixed:** Media3 1.9.4 mis-timed the exported second clip at 0.5×; its 1 s lead plus 1.5 s animated shot produced 3.5 s of video instead of 2.5 s. On 1.10.1, decoded video duration and sampled motion pixels matched expectations. Media3 also reused the subtitle overlay after releasing its GL resources between clips; keeping the transparent bitmap valid fixes the combined export. Cross-clip thumbnail seeks now wait for the clip player to be ready before seeking while paused.
+
+Local run evidence (ignored build artifacts): `app/build/reports/v04-api35/` contains the instrumentation log, timeline/frame/seek and preview screenshots, the animated two-clip export, and the editor's `caption-transition-music.mp4`. Tests use synthetic fixtures; HEVC/HDR camera media, memory/thermal limits, multi-device accessibility and real-speech accuracy still need validation.
+
+## Whole-film preview update (2026-11-29)
+
+- `bash scripts/check.sh --offline` passed after resolving Media3 1.9.4. The current reports show 62 core and 29 app JVM tests passing (91 total), 5 Python packaging tests passing, both debug APKs built, and lint with 0 errors and 12 warnings. The new PCM test checks fade gain after a seek inside a music repeat.
+- The updated debug APK passed signature and 16 KB packaging alignment checks. Its manifest declares ACCESS_NETWORK_STATE, WAKE_LOCK and the app-scoped receiver permission; it has no INTERNET permission.
+- All **6 instrumentation tests passed** on a fresh API 35 arm64 Pixel Tablet emulator. `FilmPreviewPlaybackTest` rendered the one-second red and blue H.264 fixtures in order with a delayed music repeat, reached `STATE_ENDED` and reported a two-second duration. The duration assertion runs after preparation/playback, not when Media3 may still report `TIME_UNSET`. The test inspects video pixels, not the audio waveform.
+- UI check: extended the synthetic inputs to roughly four seconds each, selected both in Android's document picker, then tapped **Preview film**. The screen showed two clips; full-screen captures showed red before the join and blue afterwards. **Back to editor** returned to the edit session. One UI issue was visible: the preview heading and duration had low contrast on the dark background.
+- Tapped **Export MP4** in the editor and pulled the resulting MP4 from the disposable emulator's `Movies/PocketCut` folder. `ffprobe` reported 1280×720 H.264 (8.070 s) and AAC (8.114 s). Decoded average RGB was (253, 0, 0) at 1.5 s and (0, 0, 253) at 5.7 s, matching the preview order. Audio measured −21.3 dB mean in the red clip and at the PCM measurement floor in the silent blue clip. This did not test arbitrary codecs, all effects, seek accuracy, or preview/export audio parity.
+- Local run evidence: `app/build/reports/film-preview-api35/` contains both preview captures, a side-by-side PNG, the exported MP4 and the instrumentation log. Only the isolated emulator received the APKs and synthetic media. It was shut down after the tests; physical-device checks remain outstanding.
+
+## Earlier v0.3.0 checks (2026-10-31)
 
 | Check | Result |
 | --- | --- |
@@ -34,7 +53,7 @@ All **90 JVM tests and 5 Python packaging tests** pass. The original 63 JVM test
 
 The first compile attempted a Kotlin daemon outside the sandbox and fell back successfully. The project now compiles in-process. SDK metrics initialization still reports an unwritable user metrics setting in this sandbox; this did not fail any build or lint task. No user-wide configuration or security setting was changed. The installed SDK tools also report an SDK metadata-version warning; builds succeeded using the pinned toolchain.
 
-## Checks not run
+## Checks not run in the earlier 2026-10-31 pass (see update above)
 
 - No APK was installed or launched on a physical device or emulator.
 - Storage, composition-graph, bundled-model/silence recognition and timed-bitmap instrumentation tests were compiled but not executed.
@@ -51,6 +70,7 @@ Use synthetic or disposable media, keep originals, and explicitly select a test 
 
 - [ ] Import landscape H.264/AAC, portrait HEVC, silent video, variable-frame-rate and HDR samples; confirm unsupported inputs fail clearly.
 - [ ] Seek/play the selected clip. Compare visual effects, rotation, mirroring, caption position and letterboxing against decoded export frames.
+- [ ] Run `FilmPreviewPlaybackTest` on a selected device. Then use **Preview film** to play across edits and seek on either side of a join; compare picture, clips' audio and delayed/faded music with the exported MP4. Check Back, backgrounding and re-entering preview after editing or reordering. No preview should create a gallery file.
 - [ ] Trim non-keyframe boundaries, split at the preview playhead, reorder and duplicate clips. Verify order and total duration within media sample tolerances.
 - [ ] Enter exact source times, keep a range, delete a middle/prefix/suffix range, delete the last remaining clip and Undo. Confirm no original files change.
 - [ ] Preview/export black and white dips with nonzero source trims at all supported speeds, after several preceding clips. Check caption fading, peak colour at the boundary, shortened windows on tiny clips and unchanged project duration.
@@ -60,7 +80,7 @@ Use synthetic or disposable media, keep originals, and explicitly select a test 
 - [ ] Export muted and attenuated original audio. Add music shorter/longer than the project; verify looping, start time, end time and gain. Test clipping when gains sum above one.
 - [ ] Trim a song, delay it in the film, toggle looping, and export with fades spanning several repeats. Verify silence before the start, no fade restart per loop, correct final truncation and no extension past the video end. Test mono/stereo and supported sample rates.
 - [ ] Audition a song, change its volume/trim/loop, scroll its panel off-screen, background the app, start an export and open another project. Confirm no unintended simultaneous playback or leaked player.
-- [ ] Open a v1 project containing music, confirm actual metadata resolution and preserved edits/volume, save as schema 3, then reopen. Missing/revoked sources must fail without rewriting the original JSON.
+- [ ] Open a v1 project containing music, confirm actual metadata resolution and preserved edits/volume, save as schema 4, then reopen. Missing/revoked sources must fail without rewriting the original JSON.
 - [ ] Export 16:9, 9:16 and square canvases at both resolutions. Inspect MP4 H.264/AAC tracks and exact dimensions using a media inspector or ffprobe.
 - [ ] Save/reopen after app restart. Verify edits, effects and URI grants. Revoke access to a disposable source and confirm an actionable error without overwriting the saved project.
 - [ ] Cancel during encoding and during gallery copying. Verify no completed/partial film is falsely reported and originals remain untouched.
@@ -72,8 +92,8 @@ Use synthetic or disposable media, keep originals, and explicitly select a test 
 - [ ] Edit cue text/times, hide/show captions and change size/position. Compare selected-clip preview with decoded MP4 frames across trims, splits, duplication, ripple deletion, speed changes, preceding clips and colour-dip transitions.
 - [ ] Cancel while unpacking weights and while recognizing. Verify old subtitles remain unchanged and model/codec handles are released. Regenerate with manual corrections and Undo; no-speech should preserve existing captions.
 - [ ] Rotate/background during transcription, then test process death separately. Check first-run model extraction and subsequent cached starts on both 4 KB and 16 KB arm64 devices.
-- [ ] Open/save v1/v2 projects without subtitles, reopen schema 3 with subtitles, and confirm no migration discards previous effects or music edits.
-- [ ] Run all storage, composition-graph and offline-caption instrumentation tests on a deliberately selected device:
+- [ ] Open/save v1/v2/v3 projects without motion, reopen schema 4 with subtitles, and confirm no migration discards previous effects or music edits.
+- [ ] Run all storage, composition-graph, film-preview and offline-caption instrumentation tests on a deliberately selected device:
 
 ```bash
 # This command installs the app and test APKs on the selected device.

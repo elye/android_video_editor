@@ -38,6 +38,13 @@ class EnvelopeVolumeProcessorTest {
     @Test fun repeatedSegmentsStartAtTheirPlaceInWholeBed() {
         assertArrayEquals(shortArrayOf(10_000, 5_000, 0), run(processor(offset = 8), shortArrayOf(10_000, 10_000, 10_000)))
     }
+    @Test fun previewSeekAppliesOffsetWithinRepeatToWholeBedFade() {
+        val p = processor(offset = 5)
+        p.flush(AudioProcessor.StreamMetadata(3_000))
+        assertArrayEquals(shortArrayOf(10_000, 5_000), run(p, shortArrayOf(10_000, 10_000)))
+        p.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        assertArrayEquals(shortArrayOf(10_000), run(p, shortArrayOf(10_000)))
+    }
     @Test fun flushResetsSamplePosition() {
         val p = processor(); run(p, shortArrayOf(10_000, 10_000)); p.flush()
         assertArrayEquals(shortArrayOf(0, 5_000), run(p, shortArrayOf(10_000, 10_000)))

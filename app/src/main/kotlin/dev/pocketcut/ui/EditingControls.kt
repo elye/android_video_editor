@@ -54,6 +54,9 @@ internal fun CutControls(clip: VideoClip, playhead: Long, enabled: Boolean, vm: 
             onApply = { start, end -> vm.change { Timeline.trim(it, clip.id, start, end) } },
             onDelete = { start, end -> vm.change { Timeline.removeRange(it, clip.id, start, end) } })
     }
+    FrameTrimControls(clip, playhead, enabled) { start, end ->
+        vm.change { Timeline.trim(it, clip.id, start, end) }
+    }
     val splitAt = clip.trimStartMs + playhead
     val canSplit = enabled && splitAt - clip.trimStartMs >= MIN_CLIP_MS && clip.trimEndMs - splitAt >= MIN_CLIP_MS
     Button(onClick = { vm.change { Timeline.split(it, clip.id, splitAt) } }, enabled = canSplit) {
@@ -87,7 +90,7 @@ internal fun TransitionControls(project: Project, clip: VideoClip, enabled: Bool
     OutlinedButton(onClick = { vm.change { p -> p.copy(clips = p.clips.mapIndexed { i, c -> c.copy(transitionToNext = if (i < p.clips.lastIndex) spec else TransitionSpec()) }) } }, enabled = enabled) {
         Text("Apply to every cut")
     }
-    Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. Preview shows each clip's half of the transition.", style = MaterialTheme.typography.bodySmall)
+    Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. Preview film plays both sides of the transition.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -130,7 +133,7 @@ internal fun MusicControls(
                         else "Music plays for ${formatTime(it.durationMs)}. Fades span the whole bed and shorten to fit short films.", style = MaterialTheme.typography.bodySmall)
                 }, onFailure = { Text(it.message ?: "Adjust the music range", color = MaterialTheme.colorScheme.error) })
                 OutlinedButton(onClick = { onAudition(!auditioning) }, enabled = enabled) { Text(if (auditioning) "Stop song audition" else "Audition song") }
-                Text("Audition plays the trimmed song alone at this volume. Film start time, fades and the video/music mix are applied on export.", style = MaterialTheme.typography.bodySmall)
+                Text("Audition plays the trimmed song alone at this volume. Use Preview film to hear it with the original audio, start time and fades.", style = MaterialTheme.typography.bodySmall)
             } else Text("Reopen this project or replace the music to read its duration.")
             TextButton(onClick = { onAudition(false); vm.change { it.copy(music = null) } }, enabled = enabled) { Text("Remove music") }
         }

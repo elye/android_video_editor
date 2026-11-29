@@ -28,7 +28,7 @@ class SpeechPcmAdapter(
     private val sonic = SonicAudioProcessor().apply {
         setOutputSampleRateHz(16_000)
         configure(AudioProcessor.AudioFormat(sampleRate, 1, C.ENCODING_PCM_16BIT))
-        flush()
+        flush(AudioProcessor.StreamMetadata.DEFAULT)
     }
     init {
         require(sampleRate in 8_000..192_000 && channels in 1..8)

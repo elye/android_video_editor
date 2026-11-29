@@ -24,7 +24,8 @@ import kotlinx.coroutines.delay
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun ClipPreview(clip: VideoClip, project: Project, onPosition: (Long) -> Unit, onError: (String) -> Unit) {
+fun ClipPreview(clip: VideoClip, project: Project, onPosition: (Long) -> Unit, onError: (String) -> Unit,
+    seekRequest: Long?, onSeekHandled: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val positionCallback by rememberUpdatedState(onPosition)
@@ -56,6 +57,23 @@ fun ClipPreview(clip: VideoClip, project: Project, onPosition: (Long) -> Unit, o
             player.prepare()
             positionCallback(0)
         } catch (e: Exception) { errorCallback(e.message ?: "Cannot prepare preview") }
+    }
+    LaunchedEffect(player, seekRequest) {
+        if (seekRequest != null) {
+            player.pause()
+            // Selecting a thumbnail in a different clip constructs a fresh player. A seek during
+            // prepare can update its time bar yet leave the first GL frame displayed while paused.
+            val ready = kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                while (player.playbackState != Player.STATE_READY && player.playerError == null) delay(30)
+                player.playerError == null
+            } == true
+            if (ready) {
+                player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                player.seekTo(seekRequest)
+                positionCallback(seekRequest)
+            } else if (player.playerError == null) errorCallback("Timed out waiting to seek this clip")
+            onSeekHandled()
+        }
     }
     LaunchedEffect(player) {
         while (true) {

@@ -8,12 +8,13 @@ Compose UI → EditorViewModel → immutable Project / ProjectHistory (:core)
                          ├── MediaRepository → document grants and metadata
                          ├── LocalCaptionTranscriber → MediaExtractor/MediaCodec → mono PCM16 → Vosk
                          └── ExportEngine → CompositionFactory → Media3 → MediaStore
+FilmPreview → CompositionPlayer ← CompositionFactory
 ClipPreview → EffectCompiler / CaptionTimeline ← CompositionFactory
 ```
 
 - `:core` is Kotlin/JVM with no Android dependency: serializable project model, validation, timeline operations, effect schemas and bounded undo/redo.
 - `:app` supplies Android storage, media access, preview, export and Compose controls.
-- All user media stays local. The packaged app has no INTERNET, microphone, camera, or broad storage permission. Media3 contributes the normal ACCESS_NETWORK_STATE permission, which does not allow internet access. The system document picker/provider can itself be cloud-backed; choose local files for fully offline operation.
+- All user media stays local. The packaged app has no INTERNET, microphone, camera, or broad storage permission. The debug APK includes the normal ACCESS_NETWORK_STATE and WAKE_LOCK permissions; neither allows internet access. The system document picker/provider can itself be cloud-backed; choose local files for fully offline operation.
 - UI edits create immutable snapshots. Rendering never mutates the project; export captures one snapshot and locks editing until complete/cancelled.
 - Named projects are explicitly saved. This version does not autosave. JSON contains retained content URIs, not bundled source files. Uninstalling clears projects and grants; copying JSON to another device alone will not transfer footage.
 
@@ -24,7 +25,7 @@ ClipPreview → EffectCompiler / CaptionTimeline ← CompositionFactory
 - ExoPlayer's clipped media position is relative to the trim start. Split converts it to source time by adding `trimStartMs`; do **not** multiply by playback speed.
 - Only the Media3 adapter converts milliseconds to microseconds.
 - Visual order: rotation/mirror → fit to output canvas → color effects → static text → timed subtitles → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
-- Export speed uses Media3's linked audio/video speed effect. The video sequence forces audio so silent-first/mixed-audio clips can share a sequence. This experimental API is pinned to Media3 1.8.0 and requires device tests.
+- The film preview and export each build a fresh composition from the same factory. Media3 1.10.1's `EditedMediaItem.Builder.setSpeed` applies clip speed to both audio and video. The primary sequence declares audio and video; the optional secondary sequence declares audio only. Every item has a known source duration. The film preview opts in to the experimental `CompositionPlayer`; it writes no media and its project-time seeks never drive clip editing operations. Device playback/parity tests remain necessary.
 - One finite video sequence determines export duration. `MusicPlan` expands the optional trimmed song into a finite sequence of explicitly clipped repeats, with an optional leading silent gap. The final repeat is shortened to the video end; non-looping songs can end sooner. A hard 1,000-segment limit prevents pathological allocation. Input gain is per track, with no limiter; summed signals may clip.
 - Output is H.264/AAC MP4, fit/letterboxed to a 16:9, 9:16 or 1:1 canvas. The short edge is 720 or 1080. HDR export is tone-mapped to SDR; preview tone mapping may differ by device/display.
 
@@ -78,14 +79,21 @@ Unknown effects fail closed instead of silently disappearing. Opening a newer pr
 - `TimedCaptionOverlay` wraps text into a cached bitmap with contrast backing and size/position controls. Preview adapts clipped source time to project time; export applies the same subtitle timeline at composition level after speed mapping and before transitions. Captions are burned into exported pixels, not a separate subtitle stream.
 - See [LOCAL_CAPTIONS.md](LOCAL_CAPTIONS.md) for model provenance, language/resource boundaries and engine extension contracts. Vosk's compiled/native presence does not establish recognition accuracy or runtime compatibility.
 
+## v0.4 review, motion and subtitle files
+
+- `ReviewRuler` maps a bounded, zoomable project-time scale through each clip's trim and speed to a source thumbnail; a tap selects that clip and seeks its player without applying an edit. Thumbnails are undecorated, decoded off the main thread, with one active thumbnail reader and a 4 MiB memory cache. The waveform shows 160 measured mono PCM peaks in the selected trim, not a stereo or mixed-film waveform. Up to 15 seconds loads automatically; longer ranges require a tap and are limited to 10 minutes.
+- Frame trim builds a transient PTS index sorted by presentation time (including B-frames/VFR). Disabled choices cannot be distinguished on the domain's millisecond grid or would violate minimum trim length. The exact-frame image requires a matching decoder PTS, not a guessed FPS. Limits: one H.264/HEVC track, 512 MiB, 30 minutes and 100,000 samples; thumbnails additionally require supported SDR decoder output. A failed thumbnail does not prevent indexed trimming.
+- Schema **4** adds optional `VideoClip.motion`; previous schemas open with motion off. Two source-time keyframes specify zoom and crop focus. Presets span the current trim. The motion matrix operates after fitting and before titles, subtitles and the transition. Film preview/export evaluate on project time; the clip player evaluates on its clipped source clock. This is not a general layered animation model.
+- Subtitle file I/O is an explicit SAF action. A numbered UTF-8 SRT is validated in full before replacement (256 KiB, 500 cues, no overlaps, source timing). Its pending target is checked against the selected clip/project snapshot. Export refuses nonempty destinations. Burn-in and SRT export are separate actions.
+
 ## Bigger feature additions
 
 Not every future feature fits an effect:
 
-- **Overlapping cross-dissolves / multiple video layers:** add track start times, overlap rules, composition/mixing logic and a whole-project preview adapter. Sequential clip order alone is insufficient.
-- **Keyframes:** add typed curves, interpolation rules and source/project time mapping. Validate and evaluate curves in `:core`, translate to Media3 transformations in `:app`.
-- **Advanced subtitles:** add SRT/VTT import/export, word highlighting, subtitle translation or multiple language models through the dedicated cue model. Keep each model's license/provenance and do not introduce a cloud fallback.
-- **Voice-over / waveform:** add a recorded-media repository with explicit microphone permission requested only for recording.
+- **Overlapping cross-dissolves / multiple video layers:** add track start times, overlap rules and composition/mixing logic; extend the whole-project playback tests. Sequential clip order alone is insufficient.
+- **General keyframes:** extend the two-keyframe camera model with arbitrary key counts and other animated properties. Validate and evaluate curves in `:core`, translate to Media3 transformations in `:app`.
+- **Advanced subtitles:** add VTT import/export, word highlighting, subtitle translation or multiple language models through the dedicated cue model. Keep each model's license/provenance and do not introduce a cloud fallback.
+- **Microphone voice-over:** add a recorded-media repository with explicit microphone permission requested only for recording.
 - **ML:** define cancellable local jobs, version/model provenance, licenses, memory/thermal budgets, and a user-visible fallback. Do not silently introduce a cloud dependency.
 - **Reliable background export:** move export ownership into a foreground service with a notification, journal active outputs, and add process-death cleanup/resume tests.
 

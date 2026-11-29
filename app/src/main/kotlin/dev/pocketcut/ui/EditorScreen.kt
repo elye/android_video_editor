@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +29,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pocketcut.EditorViewModel
 import dev.pocketcut.core.*
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +41,10 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var pendingAction by remember { mutableStateOf<String?>(null) }
     var playhead by remember(state.selectedId) { mutableLongStateOf(0L) }
     var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
+    val editorList = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var seekRequest by remember(state.project.id) { mutableStateOf<Pair<String, Long>?>(null) }
+    var previewFilm by rememberSaveable(state.project.id) { mutableStateOf(false) }
     var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
     LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
@@ -64,6 +70,11 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         val window = (context as? Activity)?.window
         if (state.exporting || state.captioning) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    // A separate playback screen owns the composition, never the selected clip's editing playhead.
+    if (previewFilm && state.project.clips.isNotEmpty() && !state.locked) {
+        FilmPreview(state.project, onClose = { previewFilm = false })
+        return
     }
     BackHandler(enabled = state.dirty || state.exporting || state.captioning) {
         if (state.exporting || state.captioning) vm.message("Cancel or finish the current operation before leaving") else request("exit")
@@ -94,7 +105,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), state = editorList, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,10 +153,14 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 state.selected?.let { clip ->
                     item(key = "preview") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = { auditioning = false; previewFilm = true }, enabled = enabled) {
+                                Text("Preview film · ${formatTime(state.project.durationMs)}")
+                            }
                             Text("SELECTED CLIP PREVIEW", style = MaterialTheme.typography.labelMedium)
                             if (auditioning) Text("Song audition is playing. Stop it in the music panel to resume video preview.")
-                            else key(clip.id) { ClipPreview(clip, state.project, { playhead = it }, vm::message) }
-                            Text("Preview includes visual edits and each clip's transition edges. The full video/music mix is export-only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else key(clip.id) { ClipPreview(clip, state.project, { playhead = it }, vm::message,
+                                seekRequest?.takeIf { it.first == clip.id }?.let { (it.second - clip.trimStartMs).coerceIn(0, clip.sourceSpanMs - 1) }) { seekRequest = null } }
+                            Text("Use this player to trim the selected clip. Preview film plays the full timeline with transitions and music.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -167,6 +182,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                                     modifier = Modifier.width(152.dp),
                                 ) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SourceThumbnail(clip.uri, clip.trimStartMs, Modifier.fillMaxWidth().height(64.dp))
                                         Text("CLIP ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         Text(clip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                         Text("${formatTime(clip.outputDurationMs)} · ${clip.speed}x", style = MaterialTheme.typography.bodySmall)
@@ -180,6 +196,17 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
                 state.selected?.let { clip ->
+                    item(key = "review") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TimelineReview(state.project.clips, clip, enabled) { target, sourceMs ->
+                                auditioning = false
+                                vm.select(target.id)
+                                seekRequest = target.id to sourceMs
+                                // While editing, the project name and selected-clip player are the first two items.
+                                scope.launch { editorList.scrollToItem(1) }
+                            }
+                        }
+                    }
                     item(key = "inspector") {
                         key(clip.id) { ClipInspector(state.project, clip, playhead, enabled, inspectorTab, { inspectorTab = it }, vm) }
                     }
@@ -213,7 +240,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.3 · Local editing, offline English subtitles, colour-dip transitions and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("PocketCut 0.4 · Local editing, clip motion, offline English subtitles and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
@@ -245,7 +272,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
 private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
     Section("Clip tools") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Cut", "Look", "Text", "Audio", "Transition", "Subtitles").forEachIndexed { index, title ->
+            listOf("Cut", "Look", "Text", "Audio", "Transition", "Subtitles", "Motion").forEachIndexed { index, title ->
                 FilterChip(selected = tab == index, onClick = { onTab(index) }, label = { Text(title) })
             }
         }
@@ -297,6 +324,7 @@ private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, ena
             }
             4 -> TransitionControls(project, clip, enabled, vm)
             5 -> CaptionControls(clip, enabled, vm)
+            6 -> MotionControls(clip, enabled, vm)
         }
     }
 }

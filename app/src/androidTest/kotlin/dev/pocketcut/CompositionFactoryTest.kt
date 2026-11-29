@@ -28,6 +28,8 @@ class CompositionFactoryTest {
         assertFalse(music.isLooping)
         assertEquals(4, music.editedMediaItems.size) // Initial silence + 3 repeats, last clipped to 1s.
         assertEquals(1_000_000L, music.editedMediaItems[0].durationUs)
+        // Preview needs the unclipped source duration even for the short final repeat.
+        assertTrue(music.editedMediaItems.drop(1).all { it.durationUs == 4_000_000L })
         val finalClip = music.editedMediaItems.last().mediaItem.clippingConfiguration
         assertEquals(1_000L, finalClip.startPositionMs)
         assertEquals(2_000L, finalClip.endPositionMs)

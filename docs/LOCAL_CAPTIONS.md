@@ -1,4 +1,4 @@
-# Local speech captions (v0.3)
+# Local captions (v0.4)
 
 ## Use
 
@@ -8,7 +8,8 @@
 4. Keep the app visible. First use copies and verifies the bundled model (~71 MB) into private app storage. There is no runtime download.
 5. Review the recognized English text. Tap a subtitle card to edit its text and original-source start/end times, or delete it. Use the page controls for longer transcripts.
 6. Adjust size and top/middle/bottom position. **Show subtitles in video** toggles rendering without deleting the text.
-7. Preview the selected clip, **Save** the project, and **Export MP4**. Enabled subtitles are burned into the exported pixels, not emitted as a separate subtitle track or SRT file.
+7. Preview the selected clip, **Save** the project, and **Export MP4**. Enabled subtitles are burned into the exported pixels; the MP4 contains no subtitle track.
+8. For manual captions use **Add timed subtitle**. **Import SRT…** reads a numbered UTF-8 file and asks before applying. **Export new SRT…** saves the selected clip's stored cues (including hidden and out-of-trim cues) to a new local file. All SRT times are relative to the original source, not the film.
 
 Recognition uses the first audio track in the original video, inside the current trim, at its original speed. Muting the clip, changing its playback speed, or adding background music does not change the recognition input. The source video is never modified.
 
@@ -23,7 +24,7 @@ Recognition uses the first audio track in the original video, inside the current
 - Caption generation survives activity rotation, not process death. It is not a foreground-service job; keep the app visible. Save edits explicitly.
 - Subtitles are automatically wrapped; long manual text may be reduced in size to fit. Static Text overlays can overlap them; move subtitles or remove the static text.
 - Codec support depends on the device. The speech decoder handles platform-decoded PCM16/float audio, downmixes 1–8 channels and resamples 8–192 kHz sources to mono PCM16 at 16 kHz. Protected media and mid-stream audio-format changes are rejected.
-- On-device speech accuracy, performance, real decode alignment and rendered output have **not yet been validated**. See [VALIDATION.md](VALIDATION.md).
+- The bundled-model silence smoke test, caption preview/export pixels and local SRT round trip were exercised on an API 35 emulator. Speech accuracy, physical-device performance and real-speech alignment remain unverified. See [VALIDATION.md](VALIDATION.md).
 
 ## Privacy and timing
 

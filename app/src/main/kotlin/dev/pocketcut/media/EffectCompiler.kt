@@ -20,14 +20,7 @@ object EffectCompiler {
         "contrast" to { Contrast(it.values.getValue("amount")) },
         "saturation" to { HslAdjustment.Builder().adjustSaturation(it.values.getValue("amount")).build() },
         "monochrome" to { RgbFilter.createGrayscaleFilter() },
-        "caption" to { spec ->
-            val text = SpannableString(spec.text)
-            text.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.setSpan(BackgroundColorSpan(0x99000000.toInt()), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.setSpan(AbsoluteSizeSpan(spec.values.getValue("size").toInt()), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(text,
-                StaticOverlaySettings.Builder().setBackgroundFrameAnchor(0f, -0.7f).build())))
-        },
+        "caption" to { spec -> OverlayEffect(listOf(TextOverlay.createStaticTextOverlay(title(spec), titleSettings()))) },
     )
 
     init {
@@ -47,7 +40,8 @@ object EffectCompiler {
         add(Presentation.createForWidthAndHeight(output.width, output.height, Presentation.LAYOUT_SCALE_TO_FIT))
         // Color adjustments precede text regardless of the order in which controls were used.
         clip.effects.filter { it.type != "caption" }.forEach { add(compile(it)) }
-        clip.effects.filter { it.type == "caption" && it.text.isNotEmpty() }.forEach { add(compile(it)) }
+        // Animated clips draw their title after the camera, so zoom/pan cannot crop the text.
+        if (clip.motion == null) clip.titleSpec()?.let { add(compile(it)) }
     }
 
     fun previewEffects(project: Project, clip: VideoClip): List<Effect> {
@@ -56,16 +50,41 @@ object EffectCompiler {
         require(index >= 0)
         val captions = CaptionTimeline(project)
         return videoEffects(clip, project.output) + buildList {
+            if (clip.motion != null) {
+                add(ClipMotionEffect.forSelectedClip(clip))
+                clip.titleSpec()?.let { add(compile(it)) }
+            }
             if (captions.cues.isNotEmpty()) add(OverlayEffect(listOf(TimedCaptionOverlay(captions, project.output, captions.clipStartsMs[index], clip.speed))))
             if (timeline.windows.isNotEmpty()) add(TransitionEffect(timeline, timeline.clipStartsMs[index], clip.speed))
         }
     }
 
     fun compositionVideoEffects(project: Project): List<Effect> = buildList {
+        if (project.clips.any { it.motion != null }) {
+            val motion = ClipMotionTimeline(project)
+            add(ClipMotionEffect.forFilm(motion))
+            val titles = project.clips.map { clip -> if (clip.motion == null) null else clip.titleSpec()?.let(::title) }
+            if (titles.any { it != null }) {
+                val blank = SpannableString(" ")
+                val settings = titleSettings()
+                add(OverlayEffect(listOf(object : TextOverlay() {
+                    override fun getText(presentationTimeUs: Long) = titles.getOrNull(motion.clipIndexAtProjectMs(presentationTimeUs / 1_000.0)) ?: blank
+                    override fun getOverlaySettings(presentationTimeUs: Long) = settings
+                })))
+            }
+        }
         val captions = CaptionTimeline(project)
         if (captions.cues.isNotEmpty()) add(OverlayEffect(listOf(TimedCaptionOverlay(captions, project.output))))
         val transitions = TransitionTimeline(project)
         if (transitions.windows.isNotEmpty()) add(TransitionEffect(transitions))
+    }
+
+    private fun VideoClip.titleSpec() = effects.firstOrNull { it.type == "caption" && it.text.isNotEmpty() }
+    private fun titleSettings() = StaticOverlaySettings.Builder().setBackgroundFrameAnchor(0f, -0.7f).build()
+    private fun title(spec: EffectSpec) = SpannableString(spec.text).apply {
+        setSpan(ForegroundColorSpan(Color.WHITE), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(BackgroundColorSpan(0x99000000.toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(AbsoluteSizeSpan(spec.values.getValue("size").toInt()), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
 
     private fun compile(spec: EffectSpec): Effect {

@@ -5,7 +5,7 @@ import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-const val PROJECT_VERSION = 3
+const val PROJECT_VERSION = 4
 const val MIN_CLIP_MS = 100L
 fun newId(): String = UUID.randomUUID().toString()
 
@@ -33,6 +33,7 @@ data class VideoClip(
     val captions: List<CaptionCue> = emptyList(),
     val captionsEnabled: Boolean = true,
     val captionStyle: CaptionStyle = CaptionStyle(),
+    val motion: ClipMotion? = null,
 ) {
     val sourceSpanMs: Long get() = trimEndMs - trimStartMs
     val outputDurationExactMs: Double get() = sourceSpanMs / speed.toDouble()
@@ -107,6 +108,7 @@ data class Project(
             clip.effects.forEach(EffectCatalog::validate)
             clip.transitionToNext.validate()
             Captions.validate(clip)
+            clip.motion?.validate(clip.sourceDurationMs)
         }
         music?.validate()
     }
@@ -126,7 +128,7 @@ object ProjectCodec {
         val version = if ("schemaVersion" !in document) 1 else
             requireNotNull(document["schemaVersion"]?.jsonPrimitive?.intOrNull) { "Invalid project version" }
         require(version in 1..PROJECT_VERSION) { "Unsupported project version $version. This app supports $PROJECT_VERSION." }
-        // Additive v1/v2 migration: absent subtitles are empty; other edits remain unchanged.
+        // Additive v1–v3 migration: absent motion is off and absent subtitles are empty.
         // Absent transitions become cuts; v1 music keeps its volume/URI.
         // Metadata is resolved in the Android adapter. Unknown fields/effects remain errors.
         val migrated = JsonObject(document + ("schemaVersion" to JsonPrimitive(PROJECT_VERSION)))

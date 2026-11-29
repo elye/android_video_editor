@@ -65,7 +65,8 @@ class TimedCaptionOverlay(
 
     override fun release() {
         super.release()
-        cachedBitmap?.recycle(); cachedBitmap = null; cachedCue = null
-        empty.recycle()
+        // Media3 can release a GL program and reuse this overlay for the next input clip.
+        // Drop the cue cache; the transparent sentinel must remain valid for the next frame.
+        cachedBitmap = null; cachedCue = null
     }
 }
