@@ -85,7 +85,7 @@ internal fun TimelineReview(clips: List<VideoClip>, selected: VideoClip, enabled
         LazyRow(state = list) {
             items(ruler.count) { i ->
                 val mark = ruler.mark(i)
-                Column(Modifier.width((width * mark.widthFraction).coerceAtLeast(1.dp)).clickable(enabled = enabled, onClickLabel = "Seek clip ${mark.clipIndex + 1} at ${TimeInput.seconds(mark.filmMs)} seconds in film") { onSeek(mark.clip, mark.sourceMs) }.padding(1.dp)) {
+                Column(Modifier.width((width * mark.widthFraction).coerceAtLeast(1.dp)).clickable(enabled = enabled, onClickLabel = "Seek clip ${mark.clipIndex + 1} at ${TimeInput.seconds(mark.filmMs)} seconds in film") { onSeek(mark.clip, mark.filmMs) }.padding(1.dp)) {
                     SourceThumbnail(mark.clip.uri, mark.sourceMs, Modifier.fillMaxWidth().height(48.dp))
                     Text("${TimeInput.seconds(mark.filmMs)} s", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }

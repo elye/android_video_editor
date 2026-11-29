@@ -1,5 +1,15 @@
 # Validation record
 
+## v0.4.2: inline film preview and full screen
+
+- `bash scripts/check.sh --offline` passed (93 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint). The debug APK identifies as 0.4.2, code 6, and passed signature and alignment checks.
+- All 17 instrumentation tests passed on the isolated API 35 arm64 emulator. `FilmViewportUiTest` verifies the main player initially pauses at zero with the entire two-second film loaded despite the second clip being selected. It plays across the join, seeks into clip two, checks the same player and view and preserved paused position on expand/return/Back, and checks full activity bounds. A screenshot pixel outside the fitted video must be blue in Fill mode even while paused.
+- Manual check with the saved eight-second captioned red/blue film: paused upper display pixels were black in Fit and red in Fill; there was no editor toolbar, title or reserved footer in full screen. Started playback inline, expanded during the red shot, and returned with Back; the inline player continued into the blue shot. Screenshots and device log: `app/build/reports/viewport-api35/`. Physical display cutouts, gesture navigation variants and other OEMs are not verified.
+
+## v0.4.1: timeline transition button
+
+On the isolated Android 15 (API 35) emulator, `TimelineTransitionUiTest` tapped the first card’s **Transition: Cut** with the second clip selected. The dialog appeared with both names. Cancelling a white fade kept the cut; applying a black fade updated the first card without changing the second clip or its selection. Undo restored the cut. The full instrumentation suite passed (16 tests).
+
 ## v0.4.0 timeline review and animation (2026-11-29)
 
 **Build:** macOS arm64, Java 17, compile SDK 36, target 35, min 29, Media3 1.10.1, project schema 4. `bash scripts/check.sh --offline` passed: 88 core and 34 app JVM tests (122 total; no failures or skips), 5 Python packaging tests, app/test APKs and lint. Lint had no errors. Development build, not a Play release.
@@ -70,7 +80,7 @@ Use synthetic or disposable media, keep originals, and explicitly select a test 
 
 - [ ] Import landscape H.264/AAC, portrait HEVC, silent video, variable-frame-rate and HDR samples; confirm unsupported inputs fail clearly.
 - [ ] Seek/play the selected clip. Compare visual effects, rotation, mirroring, caption position and letterboxing against decoded export frames.
-- [ ] Run `FilmPreviewPlaybackTest` on a selected device. Then use **Preview film** to play across edits and seek on either side of a join; compare picture, clips' audio and delayed/faded music with the exported MP4. Check Back, backgrounding and re-entering preview after editing or reordering. No preview should create a gallery file.
+- [ ] Run `FilmPreviewPlaybackTest` on a selected device. Then use the main player inline and in **Full screen** to play across edits and seek on either side of a join; compare picture, clips' audio and delayed/faded music with the exported MP4. Check Back, backgrounding and re-entering preview after editing or reordering. No preview should create a gallery file.
 - [ ] Trim non-keyframe boundaries, split at the preview playhead, reorder and duplicate clips. Verify order and total duration within media sample tolerances.
 - [ ] Enter exact source times, keep a range, delete a middle/prefix/suffix range, delete the last remaining clip and Undo. Confirm no original files change.
 - [ ] Preview/export black and white dips with nonzero source trims at all supported speeds, after several preceding clips. Check caption fading, peak colour at the boundary, shortened windows on tiny clips and unchanged project duration.
@@ -89,7 +99,7 @@ Use synthetic or disposable media, keep originals, and explicitly select a test 
 - [ ] Check small/large screens, landscape layout, large fonts, TalkBack labels, slider controls and touch targets.
 - [ ] In airplane mode, generate English subtitles from clean speech in AAC, Opus and other supported video audio. Test no-audio and silent sources, low memory, insufficient cache space and revoked source access.
 - [ ] Transcribe nonzero trim starts with mono/stereo audio at 8/16/44.1/48 kHz. Compare word timing against the original voice; include audio/video start offsets and source timestamp gaps.
-- [ ] Edit cue text/times, hide/show captions and change size/position. Compare selected-clip preview with decoded MP4 frames across trims, splits, duplication, ripple deletion, speed changes, preceding clips and colour-dip transitions.
+- [ ] Edit cue text/times, hide/show captions and change size/position. Compare the main film preview with decoded MP4 frames across trims, splits, duplication, ripple deletion, speed changes, preceding clips and colour-dip transitions.
 - [ ] Cancel while unpacking weights and while recognizing. Verify old subtitles remain unchanged and model/codec handles are released. Regenerate with manual corrections and Undo; no-speech should preserve existing captions.
 - [ ] Rotate/background during transcription, then test process death separately. Check first-run model extraction and subsequent cached starts on both 4 KB and 16 KB arm64 devices.
 - [ ] Open/save v1/v2/v3 projects without motion, reopen schema 4 with subtitles, and confirm no migration discards previous effects or music edits.

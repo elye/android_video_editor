@@ -47,20 +47,21 @@ internal fun TimeRangeEditor(
 }
 
 @Composable
-internal fun CutControls(clip: VideoClip, playhead: Long, enabled: Boolean, vm: EditorViewModel) {
+internal fun CutControls(clip: VideoClip, playhead: Long?, enabled: Boolean, vm: EditorViewModel) {
     Text("Choose source times to keep or ripple-delete. The original file is never changed.", style = MaterialTheme.typography.bodySmall)
     key(clip.id) {
         TimeRangeEditor(clip.trimStartMs, clip.trimEndMs, clip.sourceDurationMs, enabled, "Keep range",
             onApply = { start, end -> vm.change { Timeline.trim(it, clip.id, start, end) } },
             onDelete = { start, end -> vm.change { Timeline.removeRange(it, clip.id, start, end) } })
     }
-    FrameTrimControls(clip, playhead, enabled) { start, end ->
+    FrameTrimControls(clip, playhead ?: 0L, enabled) { start, end ->
         vm.change { Timeline.trim(it, clip.id, start, end) }
     }
-    val splitAt = clip.trimStartMs + playhead
-    val canSplit = enabled && splitAt - clip.trimStartMs >= MIN_CLIP_MS && clip.trimEndMs - splitAt >= MIN_CLIP_MS
+    if (playhead == null) Text("Pause the film inside this clip to split or trim at the playhead.", style = MaterialTheme.typography.bodySmall)
+    val splitAt = clip.trimStartMs + (playhead ?: 0L)
+    val canSplit = enabled && playhead != null && splitAt - clip.trimStartMs >= MIN_CLIP_MS && clip.trimEndMs - splitAt >= MIN_CLIP_MS
     Button(onClick = { vm.change { Timeline.split(it, clip.id, splitAt) } }, enabled = canSplit) {
-        Text("Split at playhead · ${formatTime(playhead)}")
+        Text(if (playhead == null) "Split at playhead" else "Split at playhead · ${formatTime(playhead)}")
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = { vm.change { Timeline.trim(it, clip.id, splitAt, clip.trimEndMs) } }, enabled = canSplit) { Text("Trim start here") }
@@ -90,7 +91,7 @@ internal fun TransitionControls(project: Project, clip: VideoClip, enabled: Bool
     OutlinedButton(onClick = { vm.change { p -> p.copy(clips = p.clips.mapIndexed { i, c -> c.copy(transitionToNext = if (i < p.clips.lastIndex) spec else TransitionSpec()) }) } }, enabled = enabled) {
         Text("Apply to every cut")
     }
-    Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. Preview film plays both sides of the transition.", style = MaterialTheme.typography.bodySmall)
+    Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. The main player previews both sides of the transition.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -133,7 +134,7 @@ internal fun MusicControls(
                         else "Music plays for ${formatTime(it.durationMs)}. Fades span the whole bed and shorten to fit short films.", style = MaterialTheme.typography.bodySmall)
                 }, onFailure = { Text(it.message ?: "Adjust the music range", color = MaterialTheme.colorScheme.error) })
                 OutlinedButton(onClick = { onAudition(!auditioning) }, enabled = enabled) { Text(if (auditioning) "Stop song audition" else "Audition song") }
-                Text("Audition plays the trimmed song alone at this volume. Use Preview film to hear it with the original audio, start time and fades.", style = MaterialTheme.typography.bodySmall)
+                Text("Audition plays the trimmed song alone at this volume. Use the main player to hear it with the original audio, start time and fades.", style = MaterialTheme.typography.bodySmall)
             } else Text("Reopen this project or replace the music to read its duration.")
             TextButton(onClick = { onAudition(false); vm.change { it.copy(music = null) } }, enabled = enabled) { Text("Remove music") }
         }

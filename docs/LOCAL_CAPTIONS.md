@@ -8,7 +8,7 @@
 4. Keep the app visible. First use copies and verifies the bundled model (~71 MB) into private app storage. There is no runtime download.
 5. Review the recognized English text. Tap a subtitle card to edit its text and original-source start/end times, or delete it. Use the page controls for longer transcripts.
 6. Adjust size and top/middle/bottom position. **Show subtitles in video** toggles rendering without deleting the text.
-7. Preview the selected clip, **Save** the project, and **Export MP4**. Enabled subtitles are burned into the exported pixels; the MP4 contains no subtitle track.
+7. Play the film in the editor to review captions across clip boundaries, **Save** the project, and **Export MP4**. Enabled subtitles are burned into the exported pixels; the MP4 contains no subtitle track.
 8. For manual captions use **Add timed subtitle**. **Import SRT…** reads a numbered UTF-8 file and asks before applying. **Export new SRT…** saves the selected clip's stored cues (including hidden and out-of-trim cues) to a new local file. All SRT times are relative to the original source, not the film.
 
 Recognition uses the first audio track in the original video, inside the current trim, at its original speed. Muting the clip, changing its playback speed, or adding background music does not change the recognition input. The source video is never modified.
@@ -30,7 +30,7 @@ Recognition uses the first audio track in the original video, inside the current
 
 The installed app has no INTERNET or RECORD_AUDIO permission. It does not invoke Android's potentially cloud-backed speech-recognition service. Vosk reads PCM in this process; no audio is uploaded, recorded from a microphone or saved as an intermediate audio file. Completed subtitle text is stored in app-private project JSON when you tap Save. OS document providers can themselves be cloud-backed; choose a local video for fully offline operation.
 
-Cues use original-source milliseconds. Split/duplicate operations retain these coordinates; trim and ripple-delete intersect them at render time. `CaptionTimeline` converts intersections to project time and accounts for speed and preceding clips. Preview maps its clipped source position through the same timeline; export renders after speed mapping and before colour-dip transitions. Start times are inclusive and end times exclusive.
+Cues use original-source milliseconds. Split/duplicate operations retain these coordinates; trim and ripple-delete intersect them at render time. `CaptionTimeline` converts intersections to project time and accounts for speed and preceding clips. The inline/full-screen player and export both render in project time, after speed mapping and before colour-dip transitions. Start times are inclusive and end times exclusive.
 
 ## Reproducible model packaging
 

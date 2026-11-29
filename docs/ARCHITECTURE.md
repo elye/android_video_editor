@@ -8,8 +8,8 @@ Compose UI → EditorViewModel → immutable Project / ProjectHistory (:core)
                          ├── MediaRepository → document grants and metadata
                          ├── LocalCaptionTranscriber → MediaExtractor/MediaCodec → mono PCM16 → Vosk
                          └── ExportEngine → CompositionFactory → Media3 → MediaStore
-FilmPreview → CompositionPlayer ← CompositionFactory
-ClipPreview → EffectCompiler / CaptionTimeline ← CompositionFactory
+FilmPreview (inline / immersive) → CompositionPlayer ← CompositionFactory
+FilmClock → ReviewRuler / selected-clip playhead tools
 ```
 
 - `:core` is Kotlin/JVM with no Android dependency: serializable project model, validation, timeline operations, effect schemas and bounded undo/redo.
@@ -22,10 +22,10 @@ ClipPreview → EffectCompiler / CaptionTimeline ← CompositionFactory
 
 - Domain time is integer **milliseconds**. `trimStartMs` is inclusive; `trimEndMs` is exclusive in the source file.
 - Clip output duration is `(trimEndMs - trimStartMs) / speed`. Individual display values are rounded, but project duration sums unrounded values before rounding once. Transition windows use fractional milliseconds internally to avoid drift across many speed-adjusted clips. Export boundaries still vary by media sample/frame tolerances.
-- ExoPlayer's clipped media position is relative to the trim start. Split converts it to source time by adding `trimStartMs`; do **not** multiply by playback speed.
+- The editor player uses project time. `FilmClock` maps a paused film tick into the selected clip only if the tick lies in that clip's half-open output interval: trim-relative source time is `(filmMs − clipStartInFilmMs) × speed`. Split adds `trimStartMs` once. The historical single-item ExoPlayer adapter uses a different, clipped-source clock.
 - Only the Media3 adapter converts milliseconds to microseconds.
 - Visual order: rotation/mirror → fit to output canvas → color effects → static text → timed subtitles → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
-- The film preview and export each build a fresh composition from the same factory. Media3 1.10.1's `EditedMediaItem.Builder.setSpeed` applies clip speed to both audio and video. The primary sequence declares audio and video; the optional secondary sequence declares audio only. Every item has a known source duration. The film preview opts in to the experimental `CompositionPlayer`; it writes no media and its project-time seeks never drive clip editing operations. Device playback/parity tests remain necessary.
+- The film preview and export each build a fresh composition from the same factory. Media3 1.10.1's `EditedMediaItem.Builder.setSpeed` applies clip speed to both audio and video. The primary sequence declares audio and video; the optional secondary sequence declares audio only. Every item has a known source duration. The film preview opts in to the experimental `CompositionPlayer`; it writes no media. Seeking never mutates the project; explicit playhead edits use the checked `FilmClock` mapping. Device playback/parity tests remain necessary.
 - One finite video sequence determines export duration. `MusicPlan` expands the optional trimmed song into a finite sequence of explicitly clipped repeats, with an optional leading silent gap. The final repeat is shortened to the video end; non-looping songs can end sooner. A hard 1,000-segment limit prevents pathological allocation. Input gain is per track, with no limiter; summed signals may clip.
 - Output is H.264/AAC MP4, fit/letterboxed to a 16:9, 9:16 or 1:1 canvas. The short edge is 720 or 1080. HDR export is tone-mapped to SDR; preview tone mapping may differ by device/display.
 
@@ -81,10 +81,15 @@ Unknown effects fail closed instead of silently disappearing. Opening a newer pr
 
 ## v0.4 review, motion and subtitle files
 
-- `ReviewRuler` maps a bounded, zoomable project-time scale through each clip's trim and speed to a source thumbnail; a tap selects that clip and seeks its player without applying an edit. Thumbnails are undecorated, decoded off the main thread, with one active thumbnail reader and a 4 MiB memory cache. The waveform shows 160 measured mono PCM peaks in the selected trim, not a stereo or mixed-film waveform. Up to 15 seconds loads automatically; longer ranges require a tap and are limited to 10 minutes.
+- `ReviewRuler` maps a bounded, zoomable project-time scale through each clip's trim and speed to a source thumbnail; a tap selects that clip and seeks the main player using the original film tick, without applying an edit. Thumbnails are undecorated, decoded off the main thread, with one active thumbnail reader and a 4 MiB memory cache. The waveform shows 160 measured mono PCM peaks in the selected trim, not a stereo or mixed-film waveform. Up to 15 seconds loads automatically; longer ranges require a tap and are limited to 10 minutes.
 - Frame trim builds a transient PTS index sorted by presentation time (including B-frames/VFR). Disabled choices cannot be distinguished on the domain's millisecond grid or would violate minimum trim length. The exact-frame image requires a matching decoder PTS, not a guessed FPS. Limits: one H.264/HEVC track, 512 MiB, 30 minutes and 100,000 samples; thumbnails additionally require supported SDR decoder output. A failed thumbnail does not prevent indexed trimming.
 - Schema **4** adds optional `VideoClip.motion`; previous schemas open with motion off. Two source-time keyframes specify zoom and crop focus. Presets span the current trim. The motion matrix operates after fitting and before titles, subtitles and the transition. Film preview/export evaluate on project time; the clip player evaluates on its clipped source clock. This is not a general layered animation model.
 - Subtitle file I/O is an explicit SAF action. A numbered UTF-8 SRT is validated in full before replacement (256 KiB, 500 cues, no overlaps, source timing). Its pending target is checked against the selected clip/project snapshot. Export refuses nonempty destinations. Burn-in and SRT export are separate actions.
+
+## v0.4.2 main player and immersive review
+
+- One `CompositionPlayer` and `PlayerView` live above the scrolling editor. Expanding changes layout and system-bar visibility, not playback ownership, playing/paused state or position. The render graph is rebuilt for clip/music/output changes, not clip selection, project naming, or viewport changes. Export, transcription and solo audition release the film player; backgrounding pauses it.
+- The surface buffer is sized to the project's output canvas. Resizing its view fits or crops already-rendered pixels without clearing a paused frame. Full-screen crop is display-only, not an export effect. Back exits immersive mode before any unsaved-edits prompt; system-bar behavior is restored on exit.
 
 ## Bigger feature additions
 

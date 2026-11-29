@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,7 +32,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pocketcut.EditorViewModel
 import dev.pocketcut.core.*
 import java.util.Locale
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,17 +41,27 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val snackbar = remember { SnackbarHostState() }
     var showProjects by rememberSaveable { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
-    var playhead by remember(state.selectedId) { mutableLongStateOf(0L) }
+    var filmPosition by rememberSaveable(state.project.id) { mutableLongStateOf(0L) }
+    val clock = remember(state.project.clips) { FilmClock(state.project.clips) }
     var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
+    var editingJoin by rememberSaveable(state.project.id) { mutableStateOf<Pair<String, String>?>(null) }
     val editorList = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    var seekRequest by remember(state.project.id) { mutableStateOf<Pair<String, Long>?>(null) }
-    var previewFilm by rememberSaveable(state.project.id) { mutableStateOf(false) }
+    var seekRequest by remember(state.project.id) { mutableStateOf<Long?>(null) }
+    var expanded by rememberSaveable(state.project.id) { mutableStateOf(false) }
     var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
     LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
     val enabled = !state.locked
+    val showFilm = state.project.clips.isNotEmpty() && !state.exporting && !state.captioning && !auditioning
+    val immersive = showFilm && expanded
+    var pausedAtFrame by remember(state.project.clips, state.project.music, state.project.output, showFilm) { mutableStateOf(false) }
+    fun selectAt(id: String, filmMs: Long) {
+        vm.select(id)
+        auditioning = false
+        pausedAtFrame = false
+        seekRequest = filmMs
+    }
 
     fun perform(action: String) {
         when (action) {
@@ -71,12 +83,9 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         if (state.exporting || state.captioning) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    // A separate playback screen owns the composition, never the selected clip's editing playhead.
-    if (previewFilm && state.project.clips.isNotEmpty() && !state.locked) {
-        FilmPreview(state.project, onClose = { previewFilm = false })
-        return
-    }
-    BackHandler(enabled = state.dirty || state.exporting || state.captioning) {
+    if (immersive) ImmersiveFilmWindow()
+    BackHandler(enabled = immersive) { expanded = false }
+    BackHandler(enabled = !immersive && (state.dirty || state.exporting || state.captioning)) {
         if (state.exporting || state.captioning) vm.message("Cancel or finish the current operation before leaving") else request("exit")
     }
     // Keep audition owned by the screen, not a LazyColumn item that can be disposed on scroll.
@@ -86,7 +95,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { TopAppBar(
+        contentWindowInsets = if (immersive) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+        topBar = { if (!immersive) TopAppBar(
             title = { Column {
                 Text("PocketCut", fontWeight = FontWeight.Bold)
                 Text("ON-DEVICE VIDEO STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -97,7 +107,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             },
         ) },
         bottomBar = {
-            Surface(tonalElevation = 4.dp) {
+            if (!immersive) Surface(tonalElevation = 4.dp) {
                 Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, enabled = enabled, modifier = Modifier.weight(1f)) { Text("+ Add videos") }
                     Button(onClick = vm::export, enabled = enabled && state.project.clips.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Export MP4") }
@@ -105,7 +115,13 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), state = editorList, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        EditorWorkspace(padding, immersive, state.project.output, editorList, preview = { modifier ->
+            if (showFilm) key(state.project.id) {
+                FilmPreview(state.project, immersive, modifier, onExpand = { expanded = !expanded },
+                    initialPosition = { filmPosition }, seekMs = seekRequest, onSeekHandled = { seekRequest = null },
+                    onPosition = { ms, paused -> filmPosition = ms; pausedAtFrame = paused })
+            }
+        }) {
             if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,22 +166,9 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                         }
                     }
                 }
-                state.selected?.let { clip ->
-                    item(key = "preview") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { auditioning = false; previewFilm = true }, enabled = enabled) {
-                                Text("Preview film · ${formatTime(state.project.durationMs)}")
-                            }
-                            Text("SELECTED CLIP PREVIEW", style = MaterialTheme.typography.labelMedium)
-                            if (auditioning) Text("Song audition is playing. Stop it in the music panel to resume video preview.")
-                            else key(clip.id) { ClipPreview(clip, state.project, { playhead = it }, vm::message,
-                                seekRequest?.takeIf { it.first == clip.id }?.let { (it.second - clip.trimStartMs).coerceIn(0, clip.sourceSpanMs - 1) }) { seekRequest = null } }
-                            Text("Use this player to trim the selected clip. Preview film plays the full timeline with transitions and music.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+                if (auditioning) item { TextButton(onClick = { auditioning = false }) { Text("Stop song audition · Return to film") } }
                 if (state.project.clips.isNotEmpty() || state.canUndo || state.canRedo) {
-                    item {
+                    item(key = "timeline") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("TIMELINE · ${formatTime(state.project.durationMs)}", style = MaterialTheme.typography.labelLarge)
                             Row {
@@ -177,7 +180,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                             itemsIndexed(state.project.clips, key = { _, clip -> clip.id }) { index, clip ->
                                 val selected = state.selectedId == clip.id
                                 Card(
-                                    onClick = { vm.select(clip.id) }, enabled = enabled,
+                                    onClick = { clock.startMs(clip.id)?.let { selectAt(clip.id, it) } }, enabled = enabled,
                                     colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
                                     modifier = Modifier.width(152.dp),
                                 ) {
@@ -186,8 +189,11 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                                         Text("CLIP ${index + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                         Text(clip.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                         Text("${formatTime(clip.outputDurationMs)} · ${clip.speed}x", style = MaterialTheme.typography.bodySmall)
-                                        if (index < state.project.clips.lastIndex) TextButton(onClick = { vm.select(clip.id); inspectorTab = 4 }, enabled = enabled) {
-                                            Text("→ ${clip.transitionToNext.kind.label}", style = MaterialTheme.typography.labelSmall)
+                                        state.project.clips.getOrNull(index + 1)?.let { next ->
+                                            OutlinedButton(onClick = { editingJoin = clip.id to next.id }, enabled = enabled,
+                                                contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                                Text("Transition: ${clip.transitionToNext.kind.label}", style = MaterialTheme.typography.labelMedium)
+                                            }
                                         }
                                     }
                                 }
@@ -198,16 +204,11 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 state.selected?.let { clip ->
                     item(key = "review") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TimelineReview(state.project.clips, clip, enabled) { target, sourceMs ->
-                                auditioning = false
-                                vm.select(target.id)
-                                seekRequest = target.id to sourceMs
-                                // While editing, the project name and selected-clip player are the first two items.
-                                scope.launch { editorList.scrollToItem(1) }
-                            }
+                            TimelineReview(state.project.clips, clip, enabled) { target, filmMs -> selectAt(target.id, filmMs) }
                         }
                     }
                     item(key = "inspector") {
+                        val playhead = if (pausedAtFrame && seekRequest == null) clock.relativeSourceMs(clip.id, filmPosition) else null
                         key(clip.id) { ClipInspector(state.project, clip, playhead, enabled, inspectorTab, { inspectorTab = it }, vm) }
                     }
                 }
@@ -244,6 +245,23 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         }
     }
 
+    editingJoin?.let { (fromId, toId) ->
+        val index = state.project.clips.indexOfFirst { it.id == fromId }
+        val from = state.project.clips.getOrNull(index)
+        val to = state.project.clips.getOrNull(index + 1)
+        if (from != null && to != null && to.id == toId && enabled) {
+            key(fromId, toId) {
+                JoinTransitionDialog(index, from, to, onDismiss = { editingJoin = null }) { spec ->
+                    vm.change { project ->
+                        val i = project.clips.indexOfFirst { it.id == fromId }
+                        require(i >= 0 && project.clips.getOrNull(i + 1)?.id == toId) { "This join has changed. Select it again." }
+                        Timeline.update(project, fromId) { it.copy(transitionToNext = spec) }
+                    }
+                    editingJoin = null
+                }
+            }
+        } else LaunchedEffect(editingJoin) { editingJoin = null }
+    }
     if (showProjects) AlertDialog(
         onDismissRequest = { showProjects = false }, title = { Text("Saved on this device") },
         text = {
@@ -267,9 +285,22 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     ) }
 }
 
+@Composable
+private fun EditorWorkspace(padding: PaddingValues, expanded: Boolean, output: OutputSettings, list: LazyListState,
+    preview: @Composable (Modifier) -> Unit, editor: LazyListScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        val inlineHeight = minOf(maxWidth * (output.height.toFloat() / output.width), maxHeight * 0.4f, 340.dp)
+        Column(Modifier.fillMaxSize()) {
+            preview(if (expanded) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(inlineHeight))
+            if (!expanded) LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("editor-list"), state = list,
+                contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = editor)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
+private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long?, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
     Section("Clip tools") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Cut", "Look", "Text", "Audio", "Transition", "Subtitles", "Motion").forEachIndexed { index, title ->

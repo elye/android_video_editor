@@ -7,7 +7,7 @@ This is a working-code **v0.4 development build**, not a full CapCut clone. No C
 ## Included
 
 - Import multiple videos through Android's document picker; originals remain untouched.
-- **Preview film** plays the stitched timeline before export. The separate selected-clip player is for trimming and splitting.
+- The main player previews the entire stitched film with transitions, captions and the music mix. It stays above the editor while you scroll. **Full screen** expands the same player without restarting it.
 - Trim with exact decimal-second input, keep/delete a selected range, split at the playhead, trim to the playhead, reorder, duplicate and remove clips.
 - A zoomable film-time thumbnail strip (1×–8×), tap-to-seek across clips, and a selected-clip source waveform.
 - **Cut → Inspect source frames** steps through actual video presentation timestamps and can keep the selected frame as the first or last. Works with bounded local H.264/HEVC sources; ordinary time-based trim remains available.
@@ -64,12 +64,12 @@ Only run installation against a device you intend to modify. No device installat
 ## First film
 
 1. Tap **Add videos** and choose local video files.
-2. Select a timeline tile. Use **Cut** to enter source start/end times (for example `1.250` seconds), then **Keep range** or **Delete range**. Deleting a middle range joins the retained pieces. Seek the preview for **Split**, **Trim start here**, or **Trim end here**.
-3. Tap the transition button on a timeline tile, or the **Transition** tab. Choose **Cut**, **Fade through black**, or **Fade through white**. The duration spans both sides of the boundary; short clips automatically shorten it. **Apply to every cut** uses the same setting throughout.
+2. Select a timeline tile. Use **Cut** to enter source start/end times (for example `1.250` seconds), then **Keep range** or **Delete range**. Deleting a middle range joins the retained pieces. Pause the film inside the selected clip to use **Split**, **Trim start here**, or **Trim end here**.
+3. On the first clip’s timeline card, tap **Transition: Cut**. The **Edit transition** dialog names both clips. Choose **Cut**, **Fade through black**, or **Fade through white**, set the duration for a fade, then tap **Apply**. **Cancel** keeps the existing join. To set every join at once, use the clip tools’ **Transition** tab and **Apply to every cut**.
 4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits. For spoken captions, open **Subtitles → Generate subtitles from voice**, review/edit each cue, and choose its size and position.
 5. In **Music & song volume**, add a song, trim its source range, set its start time in the film, adjust volume/mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
 6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1–v3 projects migrate to schema 4 in memory when opened; their files change only when saved.
-7. Tap **Preview film** above the clip player. Play or seek across the joins and listen to the mix. **Back to editor** returns to the selected clip without exporting or changing your edits.
+7. Press **Play** in the main player. Tap the video to show controls, then **Full screen** to hide the editor and system bars. The whole frame fits by default; **Fill screen** crops the edges to cover the display without stretching. **Fit entire film** reverses the crop. **Exit full screen** or Android Back returns to editing at the same position. These display options do not affect export.
 8. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
 
 Retain the original media files. Saved projects reference content URIs; moving/removing files or revoking provider permissions may prevent reopening/export. Project JSON is not a portable media bundle. Uninstalling removes app-private projects. Unsaved edits and in-memory history do not survive process death.
