@@ -4,6 +4,9 @@ This license covers both the compositions and the included recordings of:
   Paper Lanterns
   Sidewalk Steps
   Blue Hour Drift
+  Cedar Postcards
+  Intervals of Light
+  Corner Table Hop
 
 You may use, copy, trim, loop, mix and synchronize any of these tracks in
 personal or commercial videos, including monetized videos and client work.
@@ -14,5 +17,5 @@ This permission is non-exclusive and irrevocable for the uses described.
 
 These instrumentals were scored and synthesized for PocketCut. No third-party
 recordings, samples, soundfonts or loops were used. This notice applies only
-to the three listed compositions and recordings, not to music you import,
+to the listed compositions and recordings, not to music you import,
 other app assets, or the application source code.

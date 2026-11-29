@@ -28,9 +28,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.pocketcut.core.*
 import dev.pocketcut.media.CompositionFactory
 import dev.pocketcut.media.EffectCompiler
+import dev.pocketcut.speech.VideoSpeechDecoder
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
@@ -109,14 +112,14 @@ class ClipMotionRenderTest {
         }
     }
 
-    private fun render(testProject: Project, inspect: (MediaMetadataRetriever) -> Unit) {
+    private fun render(testProject: Project, sources: DefaultMediaSourceFactory = mediaSources(), inspect: (MediaMetadataRetriever, File) -> Unit) {
         val output = File.createTempFile("motion-fixture-", ".mp4", context.cacheDir)
         var transformer: Transformer? = null
         try {
             val done = CountDownLatch(1)
             var error: ExportException? = null
             main {
-                val loader = ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).build(), Clock.DEFAULT, mediaSources())
+                val loader = ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).build(), Clock.DEFAULT, sources)
                 transformer = Transformer.Builder(context).setAssetLoaderFactory(loader)
                     .setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .addListener(object : Transformer.Listener {
@@ -131,7 +134,7 @@ class ClipMotionRenderTest {
             val decoder = MediaMetadataRetriever()
             try {
                 decoder.setDataSource(output.absolutePath)
-                inspect(decoder)
+                inspect(decoder, output)
             } finally { decoder.release() }
         } finally {
             main { transformer?.cancel() }
@@ -145,8 +148,8 @@ class ClipMotionRenderTest {
         val first = red.copy(trimStartMs = 83, transitionToNext = TransitionSpec(TransitionKind.FADE_WHITE, 600),
             captions = listOf(CaptionCue(startMs = 250, endMs = 800, text = "PocketCut review")))
         val film = Project(clips = listOf(first, blue.copy(motion = null, speed = 1f, trimStartMs = 0)),
-            music = MusicTrack(red.uri, "Fixture tone", sourceDurationMs = 1_000))
-        render(film) { decoder ->
+            musicTracks = listOf(MusicTrack(red.uri, "Fixture tone", sourceDurationMs = 1_000)))
+        render(film) { decoder, _ ->
             val titled = requireNotNull(decoder.getFrameAtTime(450_000, MediaMetadataRetriever.OPTION_CLOSEST))
             try {
                 var whites = 0
@@ -162,7 +165,19 @@ class ClipMotionRenderTest {
         }
     }
 
-    @Test fun decodedExportUsesTheSecondClipsTrimmedSlowedClock() = render(project) { decoder ->
+    @Test fun decodedExportContainsBothTonesFadingInOppositeDirections() {
+        val film = CrossfadeFixture.project()
+        render(film, CrossfadeFixture.mediaSources(instrumentation.context)) { metadata, output ->
+            val duration = requireNotNull(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)).toLong()
+            assertTrue("Expected a 2s film, got ${duration}ms", kotlin.math.abs(duration - film.durationMs) <= 80)
+            val pcm = ByteArrayOutputStream()
+            val exported = VideoClip(uri = Uri.fromFile(output).toString(), name = "Decoded crossfade", sourceDurationMs = duration)
+            runBlocking { VideoSpeechDecoder(context).decode(exported, {}) { bytes, size -> pcm.write(bytes, 0, size) } }
+            CrossfadeFixture.assertCrossfade(pcm.toByteArray(), rate = 16_000, channels = 1)
+        }
+    }
+
+    @Test fun decodedExportUsesTheSecondClipsTrimmedSlowedClock() = render(project) { decoder, _ ->
                 fun checkFrame(us: Long, redCenter: Boolean, blueEdge: Boolean) {
                     val frame = requireNotNull(decoder.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST))
                     try {

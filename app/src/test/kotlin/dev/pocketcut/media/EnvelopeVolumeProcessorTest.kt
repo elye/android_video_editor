@@ -3,6 +3,7 @@ package dev.pocketcut.media
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
+import dev.pocketcut.core.MusicGain
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.*
@@ -11,7 +12,7 @@ import org.junit.Test
 @androidx.annotation.OptIn(UnstableApi::class)
 class EnvelopeVolumeProcessorTest {
     private fun processor(offset: Long = 0, channels: Int = 1, fadeIn: Long = 2, fadeOut: Long = 2) =
-        EnvelopeVolumeProcessor(1f, 10, offset, fadeIn, fadeOut).apply {
+        EnvelopeVolumeProcessor(MusicGain(10, 1f, fadeIn, fadeOut), offset).apply {
             configure(AudioProcessor.AudioFormat(1_000, channels, C.ENCODING_PCM_16BIT)); flush()
         }
     private fun run(p: EnvelopeVolumeProcessor, samples: ShortArray): ShortArray {
@@ -54,11 +55,11 @@ class EnvelopeVolumeProcessorTest {
     fun partialFrameFailsRatherThanDroppingSamples() { run(processor(channels = 2), shortArrayOf(100)) }
     @Test(expected = AudioProcessor.UnhandledAudioFormatException::class)
     fun floatEncodingIsExplicitlyUnsupported() {
-        EnvelopeVolumeProcessor(1f, 10, 0, 0, 0).configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        EnvelopeVolumeProcessor(MusicGain(10, 1f, 0, 0), 0).configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
     }
     @Test fun noFadePreservesGainAndMuteWorks() {
         assertArrayEquals(shortArrayOf(-32768, 32767), run(processor(fadeIn = 0, fadeOut = 0), shortArrayOf(-32768, 32767)))
-        val p = EnvelopeVolumeProcessor(0f, 10, 0, 0, 0).apply { configure(AudioProcessor.AudioFormat(1_000, 1, C.ENCODING_PCM_16BIT)); flush() }
+        val p = EnvelopeVolumeProcessor(MusicGain(10, 0f, 0, 0), 0).apply { configure(AudioProcessor.AudioFormat(1_000, 1, C.ENCODING_PCM_16BIT)); flush() }
         assertArrayEquals(shortArrayOf(0, 0), run(p, shortArrayOf(-32768, 32767)))
     }
 }

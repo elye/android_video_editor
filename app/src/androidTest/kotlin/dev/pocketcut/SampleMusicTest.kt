@@ -12,6 +12,7 @@ import dev.pocketcut.data.*
 import dev.pocketcut.media.ExportEngine
 import dev.pocketcut.media.WaveformReader
 import dev.pocketcut.media.WaveformResult
+import dev.pocketcut.ui.SubtitleFileDocuments
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -24,7 +25,8 @@ class SampleMusicTest {
     private val context get() = instrumentation.targetContext
 
     @Test fun everyBundledTrackIsSeekableStereoMusicWithItsAdvertisedDuration() = runBlocking {
-        assertEquals(3, SampleMusic.entries.map { it.slug }.distinct().size)
+        assertEquals(6, SampleMusic.entries.size)
+        assertEquals(6, SampleMusic.entries.distinctBy { it.slug }.size)
         for (song in SampleMusic.entries) {
             val track = song.track(context)
             assertTrue(track.sourceDurationMs!! in 60_000L..180_000L)
@@ -50,6 +52,32 @@ class SampleMusicTest {
         Unit
     }
 
+    @Test fun legacyMetadataResolutionKeepsAllPlaylistIdsOrderAndEdits() = runBlocking {
+        val first = SampleMusic.LANTERNS.track(context).copy(volume = 0.6f)
+        val second = SampleMusic.DRIFT.track(context)
+        val third = SampleMusic.STEPS.track(context).copy(startAtMs = 220)
+        fun unresolved(t: MusicTrack) = t.copy(sourceDurationMs = null, trimEndMs = null)
+        val restored = MediaRepository(context).resolveLegacyMusic(Project(musicTracks = listOf(unresolved(first), second, unresolved(third))))
+        assertEquals(listOf(first.id, second.id, third.id), restored.musicTracks.map { it.id })
+        assertEquals(second, restored.musicTracks[1])
+        listOf(first to restored.musicTracks.first(), third to restored.musicTracks.last()).forEach { (expected, actual) ->
+            val duration = requireNotNull(actual.sourceDurationMs)
+            assertTrue(kotlin.math.abs(requireNotNull(expected.sourceDurationMs) - duration) <= 50)
+            assertEquals(expected.copy(sourceDurationMs = duration, trimEndMs = duration), actual)
+        }
+    }
+
+    @Test fun subtitleExportRejectsEveryPlaylistSourceBeforeOpeningIt() {
+        val tracks = listOf(SampleMusic.STEPS, SampleMusic.LANTERNS, SampleMusic.DRIFT).map { it.track(context) }
+        val project = Project(musicTracks = tracks)
+        for (track in tracks) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SubtitleFileDocuments.writeNew(context.contentResolver, Uri.parse(track.uri), project, ByteArray(0))
+            }
+            assertTrue(failure.message.orEmpty().contains("project media file"))
+        }
+    }
+
     @Test fun reopenedSampleProjectExportsAudibleMusicOverASilentVideo() = runBlocking {
         val resolver = context.contentResolver
         val source = requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
@@ -58,14 +86,15 @@ class SampleMusicTest {
         }))
         val clip = VideoClip(uri = source.toString(), name = "Silent blue", sourceDurationMs = 1000)
         val project = Project(name = "Bundled music fixture", clips = listOf(clip),
-            music = SampleMusic.STEPS.track(context).copy(trimStartMs = 36_000, trimEndMs = 37_000, loop = false))
+            musicTracks = listOf(SampleMusic.STEPS.track(context).copy(trimStartMs = 36_000, trimEndMs = 36_600, loop = false),
+                SampleMusic.LANTERNS.track(context).copy(trimStartMs = 20_000, trimEndMs = 20_400, loop = false)))
         var export: Uri? = null
         try {
             instrumentation.context.assets.open("film-preview/blue.mp4").use { input -> requireNotNull(resolver.openOutputStream(source)).use { input.copyTo(it) } }
             ProjectRepository(context).save(project)
             val reopened = ProjectRepository(context).load(project.id)
             assertEquals(project, reopened)
-            MediaRepository(context).verifyAccess(listOf(reopened.music!!.uri, clip.uri))
+            MediaRepository(context).verifyAccess(reopened.musicTracks.map { it.uri } + clip.uri)
             val result = withTimeout(60_000) { ExportEngine(context).export(reopened) { _, _ -> } }
             export = result
             val wave = WaveformReader.read(context, clip.copy(uri = result.toString(), trimStartMs = 100, trimEndMs = 900))

@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.pocketcut.EditorViewModel
@@ -15,7 +16,7 @@ import kotlin.math.roundToLong
 @Composable
 internal fun TimeRangeEditor(
     startMs: Long, endMs: Long, durationMs: Long, enabled: Boolean,
-    applyLabel: String, onApply: (Long, Long) -> Unit, onDelete: ((Long, Long) -> Unit)? = null,
+    applyLabel: String, onApply: (Long, Long) -> Unit, onDelete: ((Long, Long) -> Unit)? = null, tagPrefix: String? = null,
 ) {
     var startText by remember(startMs, endMs, durationMs) { mutableStateOf(TimeInput.seconds(startMs)) }
     var endText by remember(startMs, endMs, durationMs) { mutableStateOf(TimeInput.seconds(endMs)) }
@@ -27,10 +28,10 @@ internal fun TimeRangeEditor(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(startText, { startText = it }, label = { Text("Source start (s)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
-            enabled = enabled, isError = !valid, modifier = Modifier.weight(1f))
+            enabled = enabled, isError = !valid, modifier = Modifier.weight(1f).then(if (tagPrefix == null) Modifier else Modifier.testTag("$tagPrefix-start")))
         OutlinedTextField(endText, { endText = it }, label = { Text("Source end (s)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
-            enabled = enabled, isError = !valid, modifier = Modifier.weight(1f))
+            enabled = enabled, isError = !valid, modifier = Modifier.weight(1f).then(if (tagPrefix == null) Modifier else Modifier.testTag("$tagPrefix-end")))
     }
     RangeSlider(
         value = if (sliderRange.start <= sliderRange.endInclusive) sliderRange else startMs.toFloat()..endMs.toFloat(),
@@ -92,53 +93,4 @@ internal fun TransitionControls(project: Project, clip: VideoClip, enabled: Bool
         Text("Apply to every cut")
     }
     Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. The main player previews both sides of the transition.", style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-internal fun MusicControls(
-    music: MusicTrack?, projectDurationMs: Long, enabled: Boolean, auditioning: Boolean,
-    onAudition: (Boolean) -> Unit, onPick: () -> Unit, vm: EditorViewModel,
-) {
-    Section("Music & song volume") {
-        if (music == null) Text("Add a local song, choose the part you want and mix it with the original video audio.", style = MaterialTheme.typography.bodySmall)
-        else {
-            Text(music.name, style = MaterialTheme.typography.titleSmall)
-            CommitSlider("Song volume", music.volume, 0f..1f, enabled, { "${(it * 100).roundToLong()}%" }) { volume -> vm.change { it.copy(music = music.copy(volume = volume)) } }
-            FilterChip(selected = music.volume == 0f, onClick = { vm.change { it.copy(music = music.copy(volume = if (music.volume == 0f) 0.35f else 0f)) } }, enabled = enabled, label = { Text("Mute song") })
-            val duration = music.sourceDurationMs
-            val trimEnd = music.trimEndMs
-            if (duration != null && trimEnd != null) {
-                key(music.uri) {
-                    TimeRangeEditor(music.trimStartMs, trimEnd, duration, enabled, "Trim song", { start, end ->
-                        vm.change { it.copy(music = music.copy(trimStartMs = start, trimEndMs = end)) }
-                    })
-                }
-                var offset by remember(music.startAtMs, music.uri) { mutableStateOf(TimeInput.seconds(music.startAtMs)) }
-                val offsetMs = TimeInput.parseSeconds(offset)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(offset, { offset = it }, label = { Text("Start in film (s)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true,
-                        enabled = enabled, isError = offsetMs == null || offsetMs > 86_400_000, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { vm.change { it.copy(music = music.copy(startAtMs = requireNotNull(offsetMs))) } }, enabled = enabled && offsetMs != null && offsetMs <= 86_400_000) { Text("Set start") }
-                }
-                FilterChip(selected = music.loop, onClick = { vm.change { it.copy(music = music.copy(loop = !music.loop)) } }, enabled = enabled, label = { Text("Loop song to film end") })
-                CommitSlider("Fade in", music.fadeInMs / 1_000f, 0f..10f, enabled, { "${TimeInput.seconds((it * 1_000).roundToLong())} s" }) { value ->
-                    vm.change { it.copy(music = music.copy(fadeInMs = (value * 1_000).roundToLong())) }
-                }
-                CommitSlider("Fade out", music.fadeOutMs / 1_000f, 0f..10f, enabled, { "${TimeInput.seconds((it * 1_000).roundToLong())} s" }) { value ->
-                    vm.change { it.copy(music = music.copy(fadeOutMs = (value * 1_000).roundToLong())) }
-                }
-                val plan = runCatching { MusicPlan.create(music, projectDurationMs) }
-                plan.fold(onSuccess = {
-                    Text(if (it.durationMs == 0L) "Music starts at or after the film end and will not be exported."
-                        else "Music plays for ${formatTime(it.durationMs)}. Fades span the whole bed and shorten to fit short films.", style = MaterialTheme.typography.bodySmall)
-                }, onFailure = { Text(it.message ?: "Adjust the music range", color = MaterialTheme.colorScheme.error) })
-                OutlinedButton(onClick = { onAudition(!auditioning) }, enabled = enabled) { Text(if (auditioning) "Stop song audition" else "Audition song") }
-                Text("Audition plays the trimmed song alone at this volume. Use the main player to hear it with the original audio, start time and fades.", style = MaterialTheme.typography.bodySmall)
-            } else Text("Reopen this project or replace the music to read its duration.")
-            TextButton(onClick = { onAudition(false); vm.change { it.copy(music = null) } }, enabled = enabled) { Text("Remove music") }
-        }
-        OutlinedButton(onClick = { onAudition(false); onPick() }, enabled = enabled) { Text(if (music == null) "+ Add music" else "Replace music") }
-        Text("Lower both song and original-audio volumes to avoid clipping when mixed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
 }

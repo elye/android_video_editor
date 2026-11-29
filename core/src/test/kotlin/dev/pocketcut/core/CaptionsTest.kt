@@ -100,7 +100,7 @@ class CaptionsTest {
         assertTrue(p.clips.single().captions.isEmpty()); assertTrue(p.clips.single().captionsEnabled)
         assertEquals("Static title", p.clips.single().effects.single().text)
         assertEquals(TransitionKind.FADE_WHITE, p.clips.single().transitionToNext.kind)
-        assertEquals(500L, p.music!!.fadeInMs)
+        assertEquals(500L, p.musicTracks.single().fadeInMs)
         assertEquals(p, ProjectCodec.decode(ProjectCodec.encode(p)))
     }
     @Test fun `caption edits participate in undo redo`() {

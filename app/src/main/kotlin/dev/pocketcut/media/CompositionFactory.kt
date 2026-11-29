@@ -8,8 +8,8 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import dev.pocketcut.core.MusicTimeline
 import dev.pocketcut.core.Project
-import dev.pocketcut.core.MusicPlan
 
 @androidx.annotation.OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -28,35 +28,56 @@ object CompositionFactory {
             item.build()
         }
         val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
-        project.music?.let { music ->
-            val plan = MusicPlan.create(music, project.durationMs)
-            if (plan.segments.isNotEmpty()) {
-                val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-                if (plan.startAtMs > 0) sequence.addGap(plan.startAtMs * 1_000)
-                plan.segments.forEach { segment ->
-                    val mediaItem = MediaItem.Builder().setUri(music.uri)
-                        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(segment.sourceStartMs).setEndPositionMs(segment.sourceEndMs).build())
-                        .build()
-                    sequence.addItem(EditedMediaItem.Builder(mediaItem)
-                        // CompositionPlayer requires the full source duration, not this repeat's trimmed duration.
-                        .setDurationUs(requireNotNull(music.sourceDurationMs) * 1_000)
-                        .setRemoveVideo(true)
-                        .setEffects(Effects(listOf(EnvelopeVolumeProcessor(
-                            music.volume, plan.durationMs, segment.offsetInBedMs, music.fadeInMs, music.fadeOutMs,
-                        )), emptyList())).build())
-                }
-                // A scrub may seek every sequence well past a short, non-looping song. Give
-                // the audio lane a seekable silent tail rather than landing beyond its timeline.
-                val tailMs = project.durationMs - plan.startAtMs - plan.durationMs
-                if (tailMs > 0) sequence.addGap(tailMs * 1_000)
-                sequences.add(sequence.build())
+        // Media3 floors each constant-speed item's playout duration to microseconds. The core
+        // timeline rounds to milliseconds for editing; never let that rounding extend the film.
+        val filmEndUs = project.clips.sumOf { (it.sourceSpanMs * 1_000 / it.speed.toDouble()).toLong() }
+        val lanes = mutableListOf<MusicLane>()
+        for (placed in MusicTimeline.create(project.musicTracks, project.durationMs)) {
+            val plan = placed.plan
+            val startUs = plan.startAtMs * 1_000
+            if (plan.segments.isEmpty() || startUs >= filmEndUs) continue
+            // A Media3 sequence is serial. Put overlapping entries on separate mixer inputs,
+            // but reuse a finished lane for the next song rather than starting another decoder.
+            val lane = lanes.firstOrNull { it.endUs <= startUs } ?: MusicLane().also {
+                check(lanes.size < 2) { "Music timeline requires more than two simultaneous tracks" }
+                lanes.add(it)
             }
+            lane.padTo(startUs)
+            for (segment in plan.segments) {
+                val durationUs = minOf(segment.durationMs * 1_000, filmEndUs - lane.endUs)
+                if (durationUs <= 0) break
+                val sourceStartUs = segment.sourceStartMs * 1_000
+                val mediaItem = MediaItem.Builder().setUri(placed.track.uri)
+                    .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionUs(sourceStartUs).setEndPositionUs(sourceStartUs + durationUs).build())
+                    .build()
+                lane.sequence.addItem(EditedMediaItem.Builder(mediaItem)
+                    // Preview needs the duration of the entire source, not this clipped repeat.
+                    .setDurationUs(requireNotNull(placed.track.sourceDurationMs) * 1_000)
+                    .setRemoveVideo(true)
+                    .setEffects(Effects(listOf(EnvelopeVolumeProcessor(placed.envelope, segment.offsetInBedMs)), emptyList())).build())
+                lane.endUs += durationUs
+            }
+        }
+        for (lane in lanes) {
+            // Every sequence stays seekable, including during another lane's song or a silent tail.
+            lane.padTo(filmEndUs)
+            sequences.add(lane.sequence.build())
         }
         return Composition.Builder(sequences)
             // Timed subtitles then transitions, after speed mapping in project time.
             .setEffects(Effects(emptyList(), EffectCompiler.compositionVideoEffects(project)))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
+    }
+
+    private class MusicLane {
+        val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        var endUs = 0L
+
+        fun padTo(positionUs: Long) {
+            if (positionUs > endUs) sequence.addGap(positionUs - endUs)
+            endUs = positionUs
+        }
     }
 }

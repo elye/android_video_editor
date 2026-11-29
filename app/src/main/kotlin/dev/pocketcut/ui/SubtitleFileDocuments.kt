@@ -29,7 +29,8 @@ internal object SubtitleFileDocuments {
     /** Never request truncation. Some providers can return an existing URI from CreateDocument. */
     fun writeNew(resolver: ContentResolver, uri: Uri, project: Project, bytes: ByteArray) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Choose a document in local storage" }
-        require(project.clips.none { it.uri == uri.toString() } && project.music?.uri != uri.toString()) {
+        val destination = uri.toString()
+        require(project.clips.none { it.uri == destination } && project.musicTracks.none { it.uri == destination }) {
             "Cannot write subtitles to a project media file. Choose a new .srt file."
         }
         requireNotNull(resolver.openFileDescriptor(uri, "rw")) { "Cannot open the new subtitle document" }.use { fd ->

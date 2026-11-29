@@ -11,7 +11,10 @@ class ProjectTest {
         val project = project().let { it.copy(
             clips = it.clips.map { c -> c.copy(speed = 2f, rotation = 90, mirrored = true, effects = listOf(
                 EffectSpec("brightness", mapOf("amount" to 0.2f)), EffectSpec("caption", mapOf("size" to 36f), "Hello"),
-            )) }, music = MusicTrack("content://audio/1", "music"), output = OutputSettings(Canvas.PORTRAIT, 1080),
+            )) }, musicTracks = listOf(
+                MusicTrack("content://audio/1", "music", crossfadeToNextMs = 1_500),
+                MusicTrack("content://audio/1", "same recording, another clip", startAtMs = 500),
+            ), output = OutputSettings(Canvas.PORTRAIT, 1080),
         ) }
         assertEquals(project, ProjectCodec.decode(ProjectCodec.encode(project)))
     }

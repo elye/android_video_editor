@@ -2,33 +2,30 @@ package dev.pocketcut
 
 import android.graphics.PixelFormat
 import android.media.ImageReader
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.AssetDataSource
-import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.transformer.CompositionPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.pocketcut.core.MusicTrack
-import dev.pocketcut.core.Project
-import dev.pocketcut.core.VideoClip
 import dev.pocketcut.media.CompositionFactory
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
-/** Opt-in device test: plays only two synthetic APK assets. No gallery entries or exported files. */
+/** Opt-in device test: mixed PCM is tapped before speaker output; no microphone, gallery or export. */
 @androidx.annotation.OptIn(UnstableApi::class, androidx.media3.common.util.ExperimentalApi::class)
 @RunWith(AndroidJUnit4::class)
 class FilmPreviewPlaybackTest {
@@ -39,14 +36,22 @@ class FilmPreviewPlaybackTest {
         return task.get()
     }
 
-    @Test fun filmRendersRedThenBlueWithoutAnExport() {
+    @Test fun filmRendersRedThenBlueAndBothMusicTonesAcrossTheJoinWithoutAnExport() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        fun clip(name: String) = VideoClip(uri = "content://fixture/$name.mp4", name = name, sourceDurationMs = 1_000)
-        val red = clip("red")
-        val project = Project(clips = listOf(red, clip("blue")), music = MusicTrack(red.uri, "Tone", sourceDurationMs = 1_000, startAtMs = 250))
-        val assets = ResolvingDataSource.Factory(DataSource.Factory { AssetDataSource(instrumentation.context) }) { spec ->
-            spec.withUri(Uri.parse("asset:///film-preview/${spec.uri.lastPathSegment}"))
-        }
+        val project = CrossfadeFixture.project()
+        val sources = CrossfadeFixture.mediaSources(instrumentation.context)
+        val pcm = ByteArrayOutputStream()
+        var rate = 0
+        var channels = 0
+        var encoding = C.ENCODING_INVALID
+        val tap = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
+            override fun flush(sampleRateHz: Int, channelCount: Int, pcmEncoding: Int) {
+                rate = sampleRateHz; channels = channelCount; encoding = pcmEncoding
+            }
+            override fun handleBuffer(buffer: ByteBuffer) {
+                pcm.write(ByteArray(buffer.remaining()).also { buffer.get(it) })
+            }
+        })
         val ended = CountDownLatch(1)
         var error: PlaybackException? = null
         var sawRed = false
@@ -66,7 +71,9 @@ class FilmPreviewPlaybackTest {
                     }
                 }, Handler(Looper.getMainLooper()))
                 val film = CompositionPlayer.Builder(instrumentation.targetContext)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(assets)).build()
+                    .setMediaSourceFactory(sources)
+                    .setAudioSink(DefaultAudioSink.Builder(instrumentation.targetContext).setAudioProcessors(arrayOf(tap)).build())
+                    .build()
                 player = film
                 film.addListener(object : Player.Listener {
                     override fun onPlayerError(failure: PlaybackException) { error = failure; ended.countDown() }
@@ -82,6 +89,8 @@ class FilmPreviewPlaybackTest {
             // Duration is unknown until Media3 prepares the timeline asynchronously.
             assertEquals(2_000L, onMain { requireNotNull(player).duration })
             assertTrue("Expected red followed by blue in output frames", onMain { sawBlueAfterRed })
+            assertEquals(C.ENCODING_PCM_16BIT, encoding)
+            CrossfadeFixture.assertCrossfade(pcm.toByteArray(), rate, channels)
         } finally {
             onMain {
                 frames.setOnImageAvailableListener(null, null)

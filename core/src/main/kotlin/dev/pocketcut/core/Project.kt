@@ -2,10 +2,12 @@ package dev.pocketcut.core
 
 import java.util.UUID
 import kotlin.math.roundToLong
+import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-const val PROJECT_VERSION = 4
+const val PROJECT_VERSION = 5
+const val MAX_MUSIC_TRACKS = 200
 const val MIN_CLIP_MS = 100L
 fun newId(): String = UUID.randomUUID().toString()
 
@@ -49,12 +51,17 @@ data class MusicTrack(
     val sourceDurationMs: Long? = null,
     val trimStartMs: Long = 0,
     val trimEndMs: Long? = sourceDurationMs,
+    // Lead-in from film start for the first clip, from the preceding clip's end thereafter.
     val startAtMs: Long = 0,
     val loop: Boolean = true,
     val fadeInMs: Long = 0,
     val fadeOutMs: Long = 0,
+    @Required val id: String = newId(),
+    val crossfadeToNextMs: Long = 0,
 ) {
     fun validate() {
+        require(id.isNotBlank()) { "Missing music clip ID" }
+        require(crossfadeToNextMs in 0..10_000L) { "Music crossfade must be between 0 and 10 seconds" }
         require(uri.startsWith("content://")) { "Music must be a local document URI" }
         require(volume.isFinite() && volume in 0f..1f) { "Music volume must be between 0 and 1" }
         require(startAtMs in 0..86_400_000L) { "Music start must be between 0 and 24 hours" }
@@ -63,9 +70,15 @@ data class MusicTrack(
             require(trimStartMs == 0L && trimEndMs == null) { "Resolve music duration before trimming" }
         } else {
             require(sourceDurationMs in MIN_CLIP_MS..86_400_000L) { "Music duration must be between 0.1 seconds and 24 hours" }
-            require(trimEndMs != null && trimStartMs >= 0 && trimEndMs <= sourceDurationMs && trimEndMs - trimStartMs >= MIN_CLIP_MS) { "Invalid music trim boundaries" }
+            require(trimEndMs != null && trimEndMs in 0..sourceDurationMs && trimStartMs in 0..trimEndMs && trimEndMs - trimStartMs >= MIN_CLIP_MS) { "Invalid music trim boundaries" }
         }
     }
+}
+
+internal fun List<MusicTrack>.validateMusicTracks() {
+    require(size <= MAX_MUSIC_TRACKS) { "At most $MAX_MUSIC_TRACKS music clips per project" }
+    require(distinctBy { it.id }.size == size) { "Duplicate music clip IDs" }
+    forEach { it.validate() }
 }
 
 @Serializable
@@ -97,7 +110,7 @@ data class Project(
     val id: String = newId(),
     val name: String = "Untitled film",
     val clips: List<VideoClip> = emptyList(),
-    val music: MusicTrack? = null,
+    val musicTracks: List<MusicTrack> = emptyList(),
     val output: OutputSettings = OutputSettings(),
     // Session-only: a loaded project always owns its saved canvas, even when it has no clips.
     @kotlinx.serialization.Transient val matchFirstVideo: Boolean = false,
@@ -134,7 +147,7 @@ data class Project(
             Captions.validate(clip)
             clip.motion?.validate(clip.sourceDurationMs)
         }
-        music?.validate()
+        musicTracks.validateMusicTracks()
     }
 }
 
@@ -150,12 +163,29 @@ object ProjectCodec {
         require(text.length <= 2_000_000) { "Project file exceeds the 2 MB limit" }
         val document = json.parseToJsonElement(text).jsonObject
         val version = if ("schemaVersion" !in document) 1 else
-            requireNotNull(document["schemaVersion"]?.jsonPrimitive?.intOrNull) { "Invalid project version" }
+            requireNotNull(document["schemaVersion"]?.jsonPrimitive?.takeUnless { it.isString }?.intOrNull) { "Invalid project version" }
         require(version in 1..PROJECT_VERSION) { "Unsupported project version $version. This app supports $PROJECT_VERSION." }
-        // Additive v1–v3 migration: absent motion is off and absent subtitles are empty.
-        // Absent transitions become cuts; v1 music keeps its volume/URI.
-        // Metadata is resolved in the Android adapter. Unknown fields/effects remain errors.
-        val migrated = JsonObject(document + ("schemaVersion" to JsonPrimitive(PROJECT_VERSION)))
+        val migrated = if (version < 5) migrateLegacyMusic(document) else document
         return json.decodeFromJsonElement(Project.serializer(), migrated).also { it.validate() }
+    }
+
+    private fun migrateLegacyMusic(document: JsonObject): JsonObject {
+        require("musicTracks" !in document) { "Ordered music requires schema 5" }
+        val tracks = buildJsonArray {
+            val legacy = document["music"]
+            if (legacy != null && legacy != JsonNull) {
+                val music = legacy.jsonObject
+                require("id" !in music && "crossfadeToNextMs" !in music) { "Unexpected schema 5 fields in legacy music" }
+                // The old format had exactly one music slot. Reopening unsaved legacy JSON must
+                // yield the same ID; do not generate it from random defaults or local metadata.
+                val key = "pocketcut:legacy-music:${document["id"]}:${music["uri"]}"
+                val id = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
+                add(JsonObject(music + ("id" to JsonPrimitive(id))))
+            }
+        }
+        // Preserve all other fields for strict decoding, including legacy metadata defaults.
+        return JsonObject(document - "music" + mapOf(
+            "musicTracks" to tracks, "schemaVersion" to JsonPrimitive(PROJECT_VERSION),
+        ))
     }
 }

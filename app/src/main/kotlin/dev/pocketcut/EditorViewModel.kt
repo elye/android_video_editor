@@ -13,9 +13,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/** A picker result belongs to this edit snapshot and, for Replace, this exact music clip. */
+data class MusicPickerTarget(val snapshot: Project, val replaceId: String?, val pickingFile: Boolean = false)
+
 data class EditorState(
     val project: Project,
     val selectedId: String? = null,
+    val selectedMusicId: String? = null,
+    val musicPicker: MusicPickerTarget? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val dirty: Boolean = false,
@@ -31,6 +36,7 @@ data class EditorState(
     val savedProjects: List<SavedProject> = emptyList(),
 ) {
     val selected: VideoClip? get() = project.clips.find { it.id == selectedId }
+    val selectedMusic: MusicTrack? get() = project.musicTracks.find { it.id == selectedMusicId }
     val locked: Boolean get() = busy || exporting || captioning
 }
 
@@ -50,6 +56,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         it.copy(project = history.current,
             selectedId = it.selectedId?.takeIf { id -> history.current.clips.any { clip -> clip.id == id } }
                 ?: history.current.clips.firstOrNull()?.id,
+            selectedMusicId = it.selectedMusicId?.takeIf { id -> history.current.musicTracks.any { track -> track.id == id } }
+                ?: history.current.musicTracks.firstOrNull()?.id,
             canUndo = history.canUndo, canRedo = history.canRedo, dirty = history.current != savedSnapshot)
     }
     fun message(value: String) { mutableState.update { it.copy(message = value) } }
@@ -116,9 +124,66 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             message(if (failures.isEmpty()) "Added ${imported.size} video(s)" else "Added ${imported.size}; ${failures.size} failed: ${failures.first()}")
         }
     }
-    fun importMusic(uri: Uri) = withBusy {
-        val music = media.music(uri)
-        history.apply(history.current.copy(music = music)); refresh()
+    fun selectMusic(id: String) {
+        if (!state.value.locked && history.current.musicTracks.any { it.id == id }) {
+            mutableState.update { it.copy(selectedMusicId = id) }
+        }
+    }
+
+    fun updateMusic(id: String, edit: (MusicTrack) -> MusicTrack) = change { p ->
+        require(p.musicTracks.any { it.id == id }) { "That music clip no longer exists" }
+        p.copy(musicTracks = p.musicTracks.map { if (it.id == id) edit(it) else it })
+    }
+
+    fun moveMusic(id: String, neighborId: String, after: Boolean) = change { p ->
+        val moving = p.musicTracks.first { it.id == id }
+        val tracks = p.musicTracks.filterNot { it.id == id }.toMutableList()
+        val neighbor = tracks.indexOfFirst { it.id == neighborId }
+        require(neighbor >= 0) { "The destination music clip has changed" }
+        tracks.add(if (after) neighbor + 1 else neighbor, moving)
+        p.copy(musicTracks = tracks)
+    }
+
+    fun removeMusic(id: String) = change { p ->
+        p.copy(musicTracks = p.musicTracks.filterNot { it.id == id })
+    }
+
+    fun openMusicPicker(replaceId: String?) {
+        if (state.value.locked || state.value.musicPicker != null) return
+        if (replaceId != null && history.current.musicTracks.none { it.id == replaceId }) return
+        mutableState.update { it.copy(musicPicker = MusicPickerTarget(history.current, replaceId)) }
+    }
+    fun dismissMusicPicker() { mutableState.update { it.copy(musicPicker = null) } }
+    fun chooseMusicFile() { mutableState.update { it.copy(musicPicker = it.musicPicker?.copy(pickingFile = true)) } }
+
+    private fun applyPickedMusic(target: MusicPickerTarget, source: MusicTrack) {
+        val p = history.current
+        require(p === target.snapshot) { "Project changed. Choose the music again." }
+        val id = target.replaceId
+        val tracks = if (id == null) p.musicTracks + source else p.musicTracks.map { old ->
+            // Replace the source and reset its trim, but keep this clip's identity, mix and joins.
+            if (old.id != id) old else old.copy(uri = source.uri, name = source.name,
+                sourceDurationMs = source.sourceDurationMs, trimStartMs = source.trimStartMs, trimEndMs = source.trimEndMs)
+        }
+        history.apply(p.copy(musicTracks = tracks))
+        mutableState.update { it.copy(selectedMusicId = id ?: source.id) }
+        refresh()
+    }
+
+    fun useLibraryMusic(source: MusicTrack) {
+        val target = state.value.musicPicker ?: return
+        if (target.pickingFile || state.value.locked) return
+        dismissMusicPicker()
+        try { applyPickedMusic(target, source) }
+        catch (e: IllegalArgumentException) { message(e.message ?: "Cannot add music") }
+    }
+    fun importMusic(uri: Uri?) {
+        val target = state.value.musicPicker?.takeIf { it.pickingFile } ?: return
+        dismissMusicPicker()
+        if (uri != null) withBusy {
+            require(history.current === target.snapshot) { "Project changed. Choose the music again." }
+            applyPickedMusic(target, media.music(uri))
+        }
     }
     fun save() = withBusy {
         val snapshot = history.current
@@ -134,9 +199,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun load(id: String) = withBusy {
         val project = media.resolveLegacyMusic(repository.load(id))
-        media.verifyAccess(project.clips.map { it.uri } + listOfNotNull(project.music?.uri))
+        media.verifyAccess((project.clips.map { it.uri } + project.musicTracks.map { it.uri }).distinct())
         history.reset(project); savedSnapshot = project
-        mutableState.update { it.copy(selectedId = project.clips.firstOrNull()?.id, exportedUri = null) }
+        mutableState.update { it.copy(selectedId = project.clips.firstOrNull()?.id, selectedMusicId = project.musicTracks.firstOrNull()?.id, musicPicker = null, exportedUri = null) }
         refresh()
     }
     fun export() {
@@ -145,7 +210,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(exporting = true, progress = null, exportStage = "Checking source files", exportedUri = null) }
         exportJob = viewModelScope.launch {
             try {
-                media.verifyAccess(snapshot.clips.map { it.uri } + listOfNotNull(snapshot.music?.uri))
+                media.verifyAccess((snapshot.clips.map { it.uri } + snapshot.musicTracks.map { it.uri }).distinct())
                 val uri = exporter.export(media.resolveLegacyMusic(snapshot)) { progress, stage ->
                     mutableState.update { it.copy(progress = progress, exportStage = stage) }
                 }

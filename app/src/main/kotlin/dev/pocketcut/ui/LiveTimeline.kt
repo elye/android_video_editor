@@ -31,14 +31,14 @@ import dev.pocketcut.core.*
 import kotlin.math.roundToLong
 
 private data class StripSegment(val clip: VideoClip, val start: Long, val end: Long)
-private enum class StripMenu { CLIPS, TRIM, MOVE, MUSIC, ZOOM }
+private enum class StripMenu { CLIPS, TRIM, MOVE, ZOOM }
 
 /** Only compose the visible time window. A 24-hour source never becomes a giant Android View. */
 @Composable
 internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Long, enabled: Boolean,
     canUndo: Boolean, canRedo: Boolean, onUndo: () -> Unit, onRedo: () -> Unit,
     onSeek: (Long) -> Unit, onEdit: (String, SegmentAction, Int) -> Unit, onJoin: (String, String) -> Unit,
-    onPickMusic: () -> Unit, onStartMusic: () -> Unit, onRemoveMusic: () -> Unit) {
+    musicLane: @Composable (EditWindow, Dp, Long) -> Unit) {
     val clips = project.clips
     val duration = remember(clips) { project.durationMs }
     val clock = remember(clips) { FilmClock(clips) }
@@ -53,8 +53,6 @@ internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Lon
     var zoom by rememberSaveable(project.id) { mutableIntStateOf(1) }
     var menu by remember { mutableStateOf<StripMenu?>(null) }
     val span = if (zoom == 0) maxOf(1, duration) else (duration.coerceAtMost(8_000) / zoom).coerceAtLeast(1L)
-    val music = project.music
-    val bed = remember(music, duration) { music?.let { runCatching { MusicPlan.create(it, duration) }.getOrNull() } }
     var dragTime by remember(clips, zoom) { mutableStateOf<Long?>(null) }
     // Null means follow the player. Browsing snapshots both panes so a subsequent playback
     // tick or tap-to-seek cannot silently scroll the untouched pane under the user's finger.
@@ -206,22 +204,7 @@ internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Lon
                     }
                     PlayheadLine(stripWindow.fraction(cursor), width, Modifier.fillMaxHeight())
                 }
-                Box(Modifier.fillMaxWidth().height(30.dp).testTag("timeline-music").clickable(enabled) {
-                    if (music == null) onPickMusic() else menu = StripMenu.MUSIC
-                }, contentAlignment = Alignment.CenterStart) {
-                    if (bed != null) stripWindow.visible(bed.startAtMs, bed.startAtMs + bed.durationMs)?.let { visible ->
-                        Box(Modifier.offset(x = width * visible.start).width(width * (visible.endInclusive - visible.start)).fillMaxHeight()
-                            .testTag("music-interval").background(MaterialTheme.colorScheme.tertiaryContainer).border(1.dp, MaterialTheme.colorScheme.tertiary))
-                    }
-                    Text(if (music == null) "+ Music" else "♫ ${music.name}", modifier = Modifier.padding(horizontal = 6.dp)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = .85f)), maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                    PlayheadLine(stripWindow.fraction(cursor), width, Modifier.fillMaxHeight())
-                    DropdownMenu(menu == StripMenu.MUSIC, { menu = null }) {
-                        DropdownMenuItem(text = { Text("Start music at playhead") }, enabled = cursor <= 86_400_000, onClick = { menu = null; onStartMusic() })
-                        DropdownMenuItem(text = { Text("Replace music") }, onClick = { menu = null; onPickMusic() })
-                        DropdownMenuItem(text = { Text("Remove music track") }, onClick = { menu = null; onRemoveMusic() })
-                    }
-                }
+                musicLane(stripWindow, width, cursor)
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
@@ -283,7 +266,7 @@ private fun Modifier.browseWindow(window: EditWindow, widthPx: Int, enabled: Boo
 }
 
 @Composable
-private fun PlayheadLine(fraction: Float, width: Dp, height: Modifier) {
+internal fun PlayheadLine(fraction: Float, width: Dp, height: Modifier) {
     if (fraction in 0f..1f) Box(height.offset(x = (width * fraction - 1.dp).coerceIn(0.dp, (width - 2.dp).coerceAtLeast(0.dp)))
         .width(2.dp).background(Color.White))
 }

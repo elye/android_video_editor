@@ -2,7 +2,7 @@
 
 An independent, extensible **Android video editor** for local, on-device editing. Built with Kotlin, Jetpack Compose and Media3. Android 10+ (API 29).
 
-This is a working-code **v0.5 development build**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Preview and export have been exercised on an Android 15 emulator; physical-device codec validation is still required.
+This is a working-code **v0.6 development build**, not a full CapCut clone. No CapCut APK, private source, assets or private services were used. The implementation was built by applying the repository's [Reverse Engineering Anything skill](.agents/skills/reverse-engineering-anything/SKILL.md) in reference-inspired / clean-room mode. Preview and export have been exercised on an Android 15 emulator; physical-device codec validation is still required.
 
 ## Included
 
@@ -17,14 +17,14 @@ This is a working-code **v0.5 development build**, not a full CapCut clone. No C
 - Rotate, mirror, brightness, contrast, saturation and black-and-white.
 - Static per-clip text and **offline English speech-to-subtitles**, with editable text/timings, size/position controls, and burned-in preview/export.
 - Manual timed subtitles and local SRT import/export for each clip, using original-source times.
-- Original-audio and song volume/mute; choose local music or preview one of three bundled PocketCut Originals. The included instrumentals can be used in personal and commercial videos without royalties or attribution.
-- Song trim, start time in the film, optional looping, and whole-bed fade-in/fade-out.
+- A compact music dropdown with six offline instrumentals you can preview and use in personal or commercial videos without royalties or attribution. You can also import your own audio.
+- Arrange multiple audio clips under the footage. Each has its own trim, volume, mute, lead-in or gap, and fade-in/fade-out. Use a cut or a timed crossfade at each join. The last clip can loop to the film end.
 - Landscape, portrait and square canvases; 720p/1080p short-edge output.
 - Named, local project saves and reopen.
 - H.264/AAC MP4 export, progress/cancel, and saving to `Movies/PocketCut`.
 - Versioned project schema, typed effect registry, separate domain/platform code and tests.
 
-**Honest boundaries:** film preview uses the same composition as export, but playback, codec compatibility and preview/export parity still need device validation. **Audition song** plays the trimmed song alone. Transitions are non-overlapping colour dips, not cross-dissolves. Offline auto subtitles currently support English only. Overlapping video tracks, arbitrary multi-keyframe tracks, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and multilingual caption generation are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
+**Honest boundaries:** film preview uses the same composition as export, but playback, codec compatibility and preview/export parity still need device validation. **Audition song** plays the trimmed song alone. Video transitions are non-overlapping colour dips, not cross-dissolves; audio crossfades overlap two adjacent music clips. Offline auto subtitles currently support English only. Overlapping video tracks, arbitrary multi-keyframe tracks, voice recording, reverse/freeze, speed curves, stabilization, tracking, background removal and multilingual caption generation are not implemented. See the [feature matrix and roadmap](docs/REVERSE_ENGINEERING.md).
 
 ## Open and build
 
@@ -67,8 +67,8 @@ Only run installation against a device you intend to modify. No device installat
 2. Edit on the horizontal timeline below the player. To remove an interior section, tap its start in the thumbnails and tap **Split**, then tap its end and **Split** again. Swipe to browse more footage without moving the cut position. If the whole film fits, choose **2×** or higher to make room to scroll. Tap the middle piece and **Remove**; the gap closes. To trim an edge, put the white line at the cut and choose **Trim → Trim start to line** or **Trim end to line**. Hold and drag a segment onto another to reorder, or choose **Move → Position**. **Undo** reverses one edit. For exact source seconds, **Clip tools → Cut** still offers **Keep range** and **Delete range**.
 3. Tap the diamond on the thumbnail strip at the join between two clips. The **Edit transition** dialog names both clips. Choose **Cut**, **Fade through black**, or **Fade through white**, set the duration for a fade, then tap **Apply**. **Cancel** keeps the existing join. To set every join at once, use the clip tools’ **Transition** tab and **Apply to every cut**.
 4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits. For spoken captions, open **Subtitles → Generate subtitles from voice**, review/edit each cue, and choose its size and position.
-5. Tap **+ Music** in the lane below the footage. Tap **Preview** beside a built-in song, then **Use track**, or tap **Choose audio file…** to import your own. The colored band shows where the song plays. Tap the lane to place its start at the playhead, replace it or remove it. In **Music & song volume**, trim its source range and adjust volume, mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
-6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1–v3 projects migrate to schema 4 in memory when opened; their files change only when saved.
+5. Tap **+ Music** below the footage, choose a track from the dropdown, then **Preview** or **Use track**. **Choose audio file…** imports a local file instead. Tap a music clip → **Add another music clip** to append without replacing it. To switch from guitar to piano, for example, trim the guitar to the desired length, then choose **Edit** on the guitar → **Join to** the piano → **Crossfade**. Set the overlap in seconds. A gap on the incoming clip must be zero for a crossfade. In the same editor you can reorder clips and set each clip’s volume, fade-in and fade-out. Music never extends the film: if a song fills the film, trim it to make room for the next.
+6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. Schemas 1–4 open in memory as schema 5, with the old song and its settings preserved. The file changes only when you save.
 7. Press **Play** in the main player. Tap the video to show controls, then **Full screen** to hide the editor and system bars. Full screen matches the current video’s orientation. Portrait and landscape videos start in **Fill** and stay filled when you rotate. The picture—not the surrounding project canvas—covers the display without stretching. Edges may be cropped. If the file itself contains black borders, tap the video and move **Zoom** to crop further. **Fit entire film** shows the export framing again. Under **Orientation**, choose **Portrait**, **Landscape** or **Follow device**. If Android boxes the app into a smaller window rather than rotating, playback follows the device instead. A square video starts fitted. **Exit full screen** or Android Back returns to editing at the same position. These display options do not affect export.
 8. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
 
@@ -80,11 +80,14 @@ The app has no `INTERNET` permission, account, analytics, or cloud processing. A
 
 | Track | Length | Style |
 | --- | --- | --- |
+| Cedar Postcards | 1:20 | Solo fingerstyle acoustic guitar |
+| Intervals of Light | 1:30 | Solo contemporary piano waltz |
+| Corner Table Hop | 1:04 | Upbeat swing quartet: muted trumpet, piano, upright bass and drums |
 | Paper Lanterns | 1:12 | Mellow keys and brushed drums, 80 BPM |
 | Sidewalk Steps | 1:36 | Upbeat plucked synth and bass, 120 BPM |
 | Blue Hour Drift | 2:00 | Ambient pads and bells, 72 BPM |
 
-All three tracks ship in the APK and work offline. The [music license](app/src/main/assets/licenses/pocketcut-original-music.txt) covers both the compositions and recordings, including monetized videos and client work. It does not cover imported music. The optional [score and renderer](scripts/render_sample_music.mjs) uses no third-party sounds; Node and FFmpeg are needed only to regenerate the checked-in audio.
+All six tracks ship in the APK and work offline. The [music license](app/src/main/assets/licenses/pocketcut-original-music.txt) covers both the compositions and recordings, including monetized videos and client work. It does not cover imported music. The [original renderer](scripts/render_sample_music.mjs) and [acoustic-style renderer](scripts/render_acoustic_music.mjs) synthesize the scores without third-party sounds. Node and FFmpeg are needed only to regenerate the audio.
 
 ## Offline voice captions
 
@@ -101,7 +104,7 @@ Read [Architecture and extension guide](docs/ARCHITECTURE.md). For a simple visu
 3. Numeric controls appear under Look automatically; custom inputs need their own Compose controls.
 4. Add tests and check preview/export parity on device.
 
-The existing brightness feature demonstrates validation, UI generation, persistence and rendering end to end. Colour-dip transitions use a separate typed boundary model and project-time renderer. Overlapping cross-dissolves and multi-track composition need further model changes, not just new effect entries.
+The existing brightness feature demonstrates validation, UI generation, persistence and rendering end to end. Colour-dip transitions use a separate typed boundary model and project-time renderer. Audio crossfades use separate mixer inputs; overlapping video cross-dissolves would require a video compositor, not just a new effect entry.
 
 ## Reusable skill
 

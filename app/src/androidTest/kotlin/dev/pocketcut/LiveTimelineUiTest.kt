@@ -16,6 +16,7 @@ import androidx.media3.ui.PlayerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pocketcut.core.*
+import dev.pocketcut.data.SampleMusic
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -50,8 +51,8 @@ class LiveTimelineUiTest {
         val range = row.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.HorizontalScrollAxisRange]
         return ui.runOnUiThread { range.value().toLong() }
     }
-    private fun clipSetup(clips: List<VideoClip>, music: MusicTrack? = null) = ui.runOnIdle {
-        ViewModelProvider(ui.activity)[EditorViewModel::class.java].also { vm -> vm.change { it.copy(clips = clips, music = music) } }
+    private fun clipSetup(clips: List<VideoClip>, music: List<MusicTrack> = emptyList()) = ui.runOnIdle {
+        ViewModelProvider(ui.activity)[EditorViewModel::class.java].also { vm -> vm.change { it.copy(clips = clips, musicTracks = music) } }
     }
 
     @Test fun splitTwiceRemoveMiddleUndoMoveAndTrimWithoutLeavingStrip() {
@@ -134,10 +135,57 @@ class LiveTimelineUiTest {
         assertSame(snapshot, vm.state.value.project)
     }
 
+    @Test fun makeRoomForSecondClipThenEditItsOwnFadesJoinAndOrder() {
+        val first = SampleMusic.LANTERNS.track(instrumentation.targetContext)
+        val second = SampleMusic.STEPS.track(instrumentation.targetContext)
+        val vm = clipSetup(listOf(fixture("blue", 1000)), listOf(first, second))
+        fun tag(s: String) = ui.onNodeWithTag(s)
+        fun setTime(tagName: String, seconds: String) {
+            tag(tagName).performScrollTo().performTextReplacement(seconds)
+            tag("apply-$tagName").performScrollTo().performClick()
+        }
+        fun close() { tag("close-music-inspector").performClick() }
+        fun select(id: String) {
+            tag("music-clip-selector").performScrollTo().performClick(); tag("select-music-$id").performClick()
+        }
+        tag("music-beyond-end").performScrollTo().performClick()
+        assertEquals(second.id, vm.state.value.selectedMusicId)
+        tag("edit-previous-music").performScrollTo().performClick()
+        tag("music-trim-end").performScrollTo().performTextReplacement("0.6")
+        text("Trim song").performScrollTo().performClick()
+        setTime("music-fade-in", "0.1"); setTime("music-fade-out", "0.2")
+        tag("music-join-overlap").performScrollTo().performClick(); setTime("music-overlap", "0.15")
+        val editedFirst = vm.state.value.project.musicTracks.first()
+        assertEquals(600L, editedFirst.trimEndMs); assertEquals(100L, editedFirst.fadeInMs)
+        assertEquals(200L, editedFirst.fadeOutMs); assertEquals(150L, editedFirst.crossfadeToNextMs)
+        // A cut temporarily disables the overlap; reverting it leaves the clip's manual fades intact.
+        tag("music-join-cut").performScrollTo().performClick(); assertEquals(0L, vm.state.value.project.musicTracks.first().crossfadeToNextMs)
+        tag("music-join-overlap").performScrollTo().performClick(); setTime("music-overlap", "0.15")
+        select(second.id); tag("music-film-range").assertTextEquals("In film: 0.45–1 s")
+        setTime("music-fade-in", "0.03"); setTime("music-fade-out", "0.04")
+        val editedSecond = vm.state.value.project.musicTracks.last()
+        assertEquals(30L, editedSecond.fadeInMs); assertEquals(40L, editedSecond.fadeOutMs)
+        assertEquals(editedFirst, vm.state.value.project.musicTracks.first())
+        tag("music-move-before").performScrollTo().performClick()
+        assertEquals(listOf(editedSecond, editedFirst), vm.state.value.project.musicTracks)
+        assertEquals(second.id, vm.state.value.selectedMusicId)
+        tag("music-move-after").performScrollTo().performClick()
+        assertEquals(listOf(editedFirst, editedSecond), vm.state.value.project.musicTracks)
+        close(); tag("music-beyond-end").assertDoesNotExist()
+        tag("music-interval-${first.id}").assertExists(); tag("music-interval-${second.id}").assertExists()
+        // A positive gap overrides the overlap; positioning the second clip edits only its own gap.
+        seek(800); tag("music-interval-${second.id}").performClick(); text("Start music at playhead").performClick()
+        assertEquals(200L, vm.state.value.project.musicTracks.last().startAtMs)
+        assertEquals(editedFirst, vm.state.value.project.musicTracks.first())
+        tag("music-interval-${second.id}").performClick(); text("Remove music track").performClick()
+        assertEquals(listOf(editedFirst), vm.state.value.project.musicTracks)
+        text("Undo").performClick(); assertEquals(second.id, vm.state.value.project.musicTracks.last().id)
+    }
+
     @Test fun playbackContinuesWhileBrowsingUntilATapSeeksAndPositionsMusic() {
         val a = fixture("red", 1000); val b = fixture("portrait", 12_000)
         val music = MusicTrack(a.uri, "Fixture song", sourceDurationMs = 1000, loop = false)
-        val vm = clipSetup(listOf(a,b), music)
+        val vm = clipSetup(listOf(a,b), listOf(music))
         ui.waitUntil(12_000) { ui.runOnUiThread { attachedPlayer()?.playbackState == Player.STATE_READY } }
         ui.runOnIdle { player().play() }
         ui.waitUntil(5_000) {
@@ -147,7 +195,7 @@ class LiveTimelineUiTest {
         val beforeDrag = ui.runOnUiThread { player().currentPosition }
         strip.performTouchInput { swipe(Offset(width * .8f, height * .8f), Offset(width * .3f, height * .8f), 400) }
         val offset = startOf(strip); assertTrue(offset > 2000)
-        ui.onNodeWithTag("music-interval", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("music-interval-${music.id}").assertDoesNotExist()
         ui.waitUntil(4_000) { ui.runOnUiThread { player().isPlaying && player().currentPosition > beforeDrag } }
         assertEquals(a.id, vm.state.value.selectedId)
         val rulerOffset = startOf(ruler)
@@ -158,10 +206,11 @@ class LiveTimelineUiTest {
         assertEquals(b.id, vm.state.value.selectedId)
         seek(4500); ui.onNodeWithTag("timeline-music").performTouchInput { click() }
         text("Start music at playhead").performClick()
-        assertEquals(4500L, vm.state.value.project.music?.startAtMs)
-        ui.onNodeWithTag("music-interval", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(4500L, vm.state.value.project.musicTracks.single().startAtMs)
+        ui.onNodeWithTag("music-interval-${music.id}").assertIsDisplayed()
         ui.onNodeWithTag("timeline-music").performClick(); text("Remove music track").performClick()
-        assertNull(vm.state.value.project.music); text("Undo").performClick(); assertEquals(4500L, vm.state.value.project.music?.startAtMs)
+        assertTrue(vm.state.value.project.musicTracks.isEmpty()); text("Undo").performClick()
+        assertEquals(4500L, vm.state.value.project.musicTracks.single().startAtMs)
         text("1×").performClick(); text("Show whole film").performClick()
         strip.performTouchInput { click(Offset(width * .9f, height * .5f)) }
         ui.waitUntil(8_000) { ui.runOnUiThread { player().currentPosition in 11550..11850 && !player().playWhenReady } }

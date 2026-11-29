@@ -1,5 +1,12 @@
 # Validation record
 
+## v0.6.0: music dropdown, audio clips and crossfades
+
+- `bash scripts/check.sh --offline` passed: 113 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds, and lint (0 errors, 15 warnings). The debug APK identifies as 0.6.0, code 12, and passed signature and alignment checks. Schema tests cover versions 1–4 with and without a song, stable migrated IDs, independent duplicate-source edits, strict invalid data, and schema 5 round trips.
+- All 37 instrumentation tests passed on the isolated API 35 arm64 AVD. At 360 dp wide, both music library tests and the timeline clip-editing test passed again. Tests cover dropdown preview/cancel, choosing the jazz track, append vs replace on a selected clip, undo/redo, making room with trims, separate fade settings, overlaps, reordering and removal.
+- In a two-second red/blue film, a 440 Hz clip and a 960 Hz clip crossfade for 400 ms across the video cut. Frequency measurements in the final preview PCM sink **and** in audio decoded from a rendered MP4 verified each tone in its solo section, its absence outside its clip and opposing gain ramps during the overlap. A separate saved/reopened project with two trimmed bundled songs exported non-silent audio over silent footage. The planner tests also cover gaps, a cut partway through an overlap, independently applied clip fades and no three-way overlap.
+- All six packaged M4As are stored uncompressed and match their source bytes; the original three recordings still match the previous release. FFprobe measured 80 s (Cedar Postcards), 90 s (Intervals of Light) and 64 s (Corner Table Hop), all stereo 44.1 kHz AAC. Integrated loudness was −16.0, −16.0 and −16.1 LUFS respectively. The six recordings total 7,703,781 bytes. The packaged license matches the source notice. Logs: `app/build/reports/audio-playlist-api35/`. No physical-device or subjective listening test was performed.
+
 ## v0.5.2: bundled original music
 
 - `bash scripts/check.sh --offline` passed (102 core + 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint). The debug APK identifies as 0.5.2, code 11, and passed signature and alignment checks. Inspected the ZIP to confirm the three M4A resources are stored uncompressed and byte-identical to their source files, and the music license is packaged under `assets/licenses/`.

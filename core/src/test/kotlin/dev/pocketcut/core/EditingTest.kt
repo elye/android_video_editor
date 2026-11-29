@@ -104,15 +104,16 @@ class EditingTest {
         assertEquals(1_000L, p.clips.single().trimStartMs)
         assertEquals("Keep me", p.clips.single().effects.single().text)
         assertEquals(TransitionKind.NONE, p.clips.single().transitionToNext.kind)
-        assertEquals(0.25f, p.music!!.volume)
-        assertNull(p.music.sourceDurationMs)
-        assertTrue(p.music.loop)
+        val music = p.musicTracks.single()
+        assertEquals(0.25f, music.volume)
+        assertNull(music.sourceDurationMs)
+        assertTrue(music.loop)
         assertEquals(p, ProjectCodec.decode(ProjectCodec.encode(p)))
     }
     @Test fun `round trip retains transition music trim start loop and fades`() {
-        val p = Project(clips = listOf(clip().copy(transitionToNext = fade)), music = MusicTrack(
+        val p = Project(clips = listOf(clip().copy(transitionToNext = fade)), musicTracks = listOf(MusicTrack(
             "content://audio/1", "Song", 0.4f, 20_000, 1_000, 10_000, 2_000, false, 500, 700,
-        ))
+        )))
         assertEquals(p, ProjectCodec.decode(ProjectCodec.encode(p)))
     }
     @Test fun `unknown version malformed version and unknown transition fail closed`() {

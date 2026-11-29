@@ -1,5 +1,6 @@
 package dev.pocketcut
 
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.pocketcut.core.*
@@ -19,8 +20,8 @@ class CompositionFactoryTest {
         VideoClip(uri = "content://fixture/video/2", name = "Second", sourceDurationMs = 4_000),
     ))
     @Test fun transitionIsGlobalAndMusicIsFiniteTrimmedAndOffset() {
-        val p = project().copy(music = MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 4_000,
-            trimStartMs = 1_000, trimEndMs = 4_000, startAtMs = 1_000, fadeInMs = 500, fadeOutMs = 500))
+        val p = project().copy(musicTracks = listOf(MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 4_000,
+            trimStartMs = 1_000, trimEndMs = 4_000, startAtMs = 1_000, fadeInMs = 500, fadeOutMs = 500)))
         val composition = CompositionFactory.create(p)
         assertEquals(2, composition.sequences.size)
         assertTrue(composition.effects.videoEffects.single() is TransitionEffect)
@@ -35,13 +36,41 @@ class CompositionFactoryTest {
         assertEquals(2_000L, finalClip.endPositionMs)
     }
     @Test fun shortMusicHasSeekableSilenceToTheEndOfTheVideo() {
-        val p = project().copy(music = MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1000,
-            startAtMs = 2000, loop = false))
+        val p = project().copy(musicTracks = listOf(MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1000,
+            startAtMs = 2000, loop = false)))
         val lane = CompositionFactory.create(p).sequences[1].editedMediaItems
         assertEquals(listOf(2_000_000L, 1_000_000L, 5_000_000L), lane.map { it.durationUs })
     }
+    @Test fun playlistReusesTwoSeekableAudioLanesAcrossOverlapsAndGaps() {
+        fun song(name: String) = MusicTrack("content://fixture/$name", name, sourceDurationMs = 1_000, loop = false)
+        val p = project().copy(musicTracks = listOf(song("A").copy(startAtMs = 500, crossfadeToNextMs = 400),
+            song("B").copy(crossfadeToNextMs = 300), song("C"), song("D").copy(startAtMs = 700)))
+        val lanes = CompositionFactory.create(p).sequences.drop(1)
+        assertEquals(2, lanes.size)
+        assertTrue(lanes.all { it.trackTypes == setOf(C.TRACK_TYPE_AUDIO) && !it.isLooping })
+        fun parts(index: Int) = lanes[index].editedMediaItems.map { item ->
+            item.mediaItem.localConfiguration?.uri?.lastPathSegment ?: "gap:${item.durationUs / 1_000}"
+        }
+        assertEquals(listOf("gap:500", "A", "gap:300", "C", "gap:700", "D", "gap:3500"), parts(0))
+        assertEquals(listOf("gap:1100", "B", "gap:5900"), parts(1))
+    }
+
+    @Test fun nonOverlappingPlaylistNeedsOnlyOneMusicLane() {
+        val tracks = List(4) { MusicTrack("content://fixture/$it", "Song $it", sourceDurationMs = 1_000, loop = false) }
+        val music = CompositionFactory.create(project().copy(musicTracks = tracks)).sequences.drop(1).single()
+        assertEquals(tracks.map { it.uri }, music.editedMediaItems.mapNotNull { it.mediaItem.localConfiguration?.uri?.toString() })
+    }
+
+    @Test fun roundedMillisecondMusicEndDoesNotExtendFractionalSpeedVideo() {
+        val film = project().let { it.copy(clips = listOf(it.clips.first().copy(trimEndMs = 1_501, speed = 1.5f)),
+            musicTracks = listOf(MusicTrack("content://fixture/long", "Song", sourceDurationMs = 4_000))) }
+        assertEquals(1_001L, film.durationMs)
+        val audio = CompositionFactory.create(film).sequences[1].editedMediaItems.single()
+        assertEquals(1_000_666L, audio.mediaItem.clippingConfiguration.endPositionUs)
+    }
+
     @Test fun musicAfterFilmEndCreatesNoAdditionalSequence() {
-        val p = project().copy(music = MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1_000, startAtMs = 10_000))
+        val p = project().copy(musicTracks = listOf(MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1_000, startAtMs = 10_000)))
         assertEquals(1, CompositionFactory.create(p).sequences.size)
     }
 }

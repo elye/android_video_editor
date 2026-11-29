@@ -46,16 +46,23 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     val editorList = rememberLazyListState()
     var seekRequest by remember(state.project.id) { mutableStateOf<Long?>(null) }
     var expanded by rememberSaveable(state.project.id) { mutableStateOf(false) }
-    var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
+    val music = state.selectedMusic
+    val musicLayout = remember(state.project.musicTracks, clock) {
+        runCatching { MusicTimeline.create(state.project.musicTracks, state.project.durationMs) }
+    }
+    var editingMusic by rememberSaveable(state.project.id) { mutableStateOf(false) }
+    var auditioning by remember(state.project.id, music?.id, music?.uri) { mutableStateOf(false) }
     LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
-    var musicLibrary by rememberSaveable(state.project.id) { mutableStateOf(false) }
-    fun openMusicLibrary() { auditioning = false; musicLibrary = true }
+    val musicPickerTarget = state.musicPicker
+    fun openMusicLibrary(replaceId: String?) { auditioning = false; vm.openMusicPicker(replaceId) }
+    fun inspectMusic(id: String) { vm.selectMusic(id); editingMusic = true }
+    fun closeMusicInspector() { editingMusic = false; auditioning = false }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
-    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), vm::importMusic)
     val enabled = !state.locked
-    val showFilm = state.project.clips.isNotEmpty() && !state.exporting && !state.captioning && !auditioning && !musicLibrary
+    val showFilm = state.project.clips.isNotEmpty() && !state.exporting && !state.captioning && !auditioning && musicPickerTarget == null
     val immersive = showFilm && expanded
-    var pausedAtFrame by remember(state.project.clips, state.project.music, state.project.output, showFilm) { mutableStateOf(false) }
+    var pausedAtFrame by remember(state.project.clips, state.project.musicTracks, state.project.output, showFilm) { mutableStateOf(false) }
     fun selectAt(id: String, filmMs: Long) {
         vm.select(id)
         auditioning = false
@@ -89,8 +96,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         if (state.exporting || state.captioning) vm.message("Cancel or finish the current operation before leaving") else request("exit")
     }
     // Keep audition owned by the screen, not a LazyColumn item that can be disposed on scroll.
-    if (auditioning && !state.exporting && !state.captioning) state.project.music?.let { music ->
-        MusicAudition(music, onStopped = { auditioning = false }, onError = vm::message)
+    if (auditioning && !state.exporting && !state.captioning && music != null) {
+        MusicAudition(music.copy(loop = music.loop && state.project.musicTracks.lastOrNull()?.id == music.id), onStopped = { auditioning = false }, onError = vm::message)
     }
 
     Scaffold(
@@ -137,9 +144,12 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                         onRedo = { vm.redo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
                         onSeek = { ms -> clock.displayedClip(ms)?.let { selectAt(it.id, ms) } },
                         onEdit = { id, action, dest -> vm.editSegment(state.project, id, cursor, action, dest)?.let(::resetCursor) }, onJoin = { left, right -> editingJoin = left to right },
-                        onPickMusic = ::openMusicLibrary,
-                        onStartMusic = { vm.change { it.copy(music = it.music?.copy(startAtMs = cursor)) } },
-                        onRemoveMusic = { auditioning = false; vm.change { it.copy(music = null) } })
+                        musicLane = { window, width, line ->
+                            MusicLane(state.project.musicTracks, music, musicLayout, window, width, line, enabled,
+                                onSelect = vm::selectMusic, onInspect = ::inspectMusic, onPick = ::openMusicLibrary,
+                                onStart = { id, gap -> vm.updateMusic(id) { it.copy(startAtMs = gap) } },
+                                onRemove = vm::removeMusic)
+                        })
                 }
             }
             item {
@@ -205,9 +215,13 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
                 item {
-                    key(state.project.music?.uri) {
-                        MusicControls(state.project.music, state.project.durationMs, enabled, auditioning, { auditioning = it },
-                            onPick = ::openMusicLibrary, vm = vm)
+                    Section("Music clips") {
+                        Text(if (music == null) "Choose bundled music or a local audio file." else
+                            "${state.project.musicTracks.size} music clip(s) · Selected: ${music.name}", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { openMusicLibrary(null) }, enabled = enabled) { Text("+ Add music") }
+                            if (music != null) OutlinedButton(onClick = { inspectMusic(music.id) }, enabled = enabled) { Text("Edit music") }
+                        }
                     }
                 }
             }
@@ -222,14 +236,18 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.5 · Timeline editing, clip motion, offline English subtitles and music mixing. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("PocketCut 0.6 · Timeline editing, clip motion, offline English subtitles and audio crossfades. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
-    if (musicLibrary && enabled) MusicLibraryDialog(replacing = state.project.music != null,
-        onPickFile = { musicLibrary = false; musicPicker.launch(arrayOf("audio/*")) },
-        onUse = { song -> vm.change { it.copy(music = song.track(context)) }; musicLibrary = false },
-        onDismiss = { musicLibrary = false })
+    if (editingMusic && music != null && enabled && musicPickerTarget == null) {
+        MusicClipInspector(state.project.musicTracks, music, musicLayout, auditioning, onAudition = { auditioning = it },
+            onSelect = vm::selectMusic, onUpdate = vm::updateMusic, onMove = vm::moveMusic,
+            onPick = ::openMusicLibrary, onRemove = { id -> closeMusicInspector(); vm.removeMusic(id) }, onDismiss = ::closeMusicInspector)
+    }
+    if (musicPickerTarget != null && !musicPickerTarget.pickingFile && enabled) MusicLibraryDialog(replacing = musicPickerTarget.replaceId != null,
+        onPickFile = { vm.chooseMusicFile(); musicPicker.launch(arrayOf("audio/*")) },
+        onUse = { song -> vm.useLibraryMusic(song.track(context)) }, onDismiss = vm::dismissMusicPicker)
     editingJoin?.let { (fromId, toId) ->
         val index = state.project.clips.indexOfFirst { it.id == fromId }
         val from = state.project.clips.getOrNull(index)

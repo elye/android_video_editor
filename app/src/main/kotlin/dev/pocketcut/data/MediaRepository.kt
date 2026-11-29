@@ -48,22 +48,30 @@ class MediaRepository(private val context: Context) {
 
     suspend fun music(uri: Uri): MusicTrack = withContext(Dispatchers.IO) {
         persist(uri)
+        MusicTrack(uri.toString(), displayName(uri), sourceDurationMs = audioDuration(uri)).also { it.validate() }
+    }
+
+    private fun audioDuration(uri: Uri): Long {
         val metadata = MediaMetadataRetriever()
         try {
             metadata.setDataSource(context, uri)
             require(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes") { "Selected file has no supported audio track" }
-            val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            return metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?: error("Audio duration is unavailable")
-            MusicTrack(uri.toString(), displayName(uri), sourceDurationMs = duration).also { it.validate() }
         } finally { metadata.release() }
     }
 
     suspend fun resolveLegacyMusic(project: Project): Project {
-        val track = project.music ?: return project
-        if (track.sourceDurationMs != null) return project
-        val resolved = music(track.uri.toUri())
-        return project.copy(music = track.copy(sourceDurationMs = resolved.sourceDurationMs, trimEndMs = resolved.trimEndMs))
-            .also { it.validate() }
+        if (project.musicTracks.none { it.sourceDurationMs == null }) return project
+        return withContext(Dispatchers.IO) {
+            // Already-open projects have retained read access. Do not request picker grants again.
+            project.copy(musicTracks = project.musicTracks.map { track ->
+                if (track.sourceDurationMs != null) track else {
+                    val duration = audioDuration(track.uri.toUri())
+                    track.copy(sourceDurationMs = duration, trimEndMs = duration)
+                }
+            }).also { it.validate() }
+        }
     }
 
     suspend fun verifyAccess(uris: List<String>) = withContext(Dispatchers.IO) {

@@ -77,7 +77,7 @@ internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: 
         orientationNotice = true
         if (fillOverride == null) fillOverride = true
     }
-    DisposableEffect(project.id, project.clips, project.music, project.output, lifecycle) {
+    DisposableEffect(project.id, project.clips, project.musicTracks, project.output, lifecycle) {
         var owned: CompositionPlayer? = null
         failure = null
         val listener = object : Player.Listener {
