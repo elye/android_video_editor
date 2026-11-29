@@ -16,14 +16,17 @@ import dev.pocketcut.core.MusicTrack
 /** Solo source audition, intentionally not presented as full-project mixed playback. */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun MusicAudition(music: MusicTrack, onStopped: () -> Unit, onError: (String) -> Unit) {
+internal fun MusicAudition(music: MusicTrack, onStopped: () -> Unit, onError: (String) -> Unit,
+    onPlayingChanged: (Boolean) -> Unit = {}) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val stopped by rememberUpdatedState(onStopped)
     val errorCallback by rememberUpdatedState(onError)
+    val playingChanged by rememberUpdatedState(onPlayingChanged)
     val player = remember(music.uri) { ExoPlayer.Builder(context).build() }
     DisposableEffect(player, lifecycle) {
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playingChanged(isPlaying) }
             override fun onPlaybackStateChanged(playbackState: Int) { if (playbackState == Player.STATE_ENDED) stopped() }
             override fun onPlayerError(error: PlaybackException) {
                 errorCallback("Song audition failed: ${error.message ?: "unsupported audio"}")

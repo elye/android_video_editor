@@ -11,12 +11,13 @@ android {
         applicationId = "dev.pocketcut"
         minSdk = 29
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.5.1"
+        versionCode = 11
+        versionName = "0.5.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
     }
     buildFeatures { compose = true }
+    androidResources { noCompress += "m4a" } // The private music provider returns seekable APK file slices.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/captionAssets"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -9,6 +9,8 @@
         android:icon="@drawable/ic_pocketcut"
         android:supportsRtl="true"
         android:theme="@style/Theme.PocketCut">
+        <provider android:name=".data.SampleMusicProvider" android:authorities="${applicationId}.samplemusic"
+            android:exported="false" android:grantUriPermissions="false" />
         <!-- Compose remeasures on rotation. Keep the active film player and its paused surface. -->
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">

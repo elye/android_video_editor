@@ -59,7 +59,7 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | Filters | Listing + Media3 | Implemented brightness, contrast, saturation, monochrome | Compare the clip's appearance in film preview with export |
 | Original audio | Proposed | Implemented; PCM gain tested | Export volume 0 and 1 variants |
 | Whole-film preview | Requested; Media3 experimental `CompositionPlayer` | Inline player; full-screen match-video, portrait, landscape or follow-device orientation. Fill scales the active picture instead of its padded canvas; optional 1–4× zoom crops borders in the source. Fit retains export framing. API 35 verifies two-clip playback, same player and position through expand/collapse, paused pixels and Back. Physical-device parity unverified | Play two distinct clips across the join; seek, hear the mix and return to editing without export |
-| Music bed | Proposed | Time-aligned music lane with add, start at playhead, replace and remove; inspector supports trim, loop, gain, fades and audition | Compare trimmed ranges, repeats, gain and full-bed fades in export |
+| Music bed | Proposed | Time-aligned lane with three bundled royalty-free instrumentals or local import, preview before use, start at playhead, replace and remove; inspector supports trim, loop, gain, fades and audition | Compare trimmed ranges, repeats, gain and full-bed fades in export |
 | Projects | Proposed | Implemented local named saves and reopen | Reopen after process restart; fail clearly on revoked grants |
 | MP4 export | Media3 docs | Implemented progress, cancellation and gallery publishing | Decode output on real Android hardware |
 | Boundary transitions | Proposed + Media3 API inspection | Timeline join diamond opens a chooser naming both clips; Apply edits that join, Cancel discards the draft. The inspector still supports apply-all. API 35 tap/apply/cancel/undo test passed. | Compare black/white dip frames at nonzero trims and different speeds |
@@ -71,7 +71,7 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | VTT / stickers / microphone voice-over | Product ambition | Planned | Dedicated adapters, permissions where required, and tests |
 | Reverse / freeze / curves / LUT / chroma key / stabilization | Listing + product ambition | Planned | Dedicated decode/effect pipeline and performance work |
 | Multilingual captions / tracking / segmentation / generative AI | Listing | Planned, optional on-device models | Model licensing, quality and thermal budgets required |
-| Templates / stock media / cloud / accounts | Product ambition | Out of first scope | No proprietary catalogs or network integrations copied |
+| Templates / third-party stock catalogs / cloud / accounts | Product ambition | Out of first scope | No proprietary catalogs or network integrations copied |
 
 ## Next milestones
 

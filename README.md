@@ -17,7 +17,7 @@ This is a working-code **v0.5 development build**, not a full CapCut clone. No C
 - Rotate, mirror, brightness, contrast, saturation and black-and-white.
 - Static per-clip text and **offline English speech-to-subtitles**, with editable text/timings, size/position controls, and burned-in preview/export.
 - Manual timed subtitles and local SRT import/export for each clip, using original-source times.
-- Original-audio and song volume/mute; add/replace local music and audition it alone.
+- Original-audio and song volume/mute; choose local music or preview one of three bundled PocketCut Originals. The included instrumentals can be used in personal and commercial videos without royalties or attribution.
 - Song trim, start time in the film, optional looping, and whole-bed fade-in/fade-out.
 - Landscape, portrait and square canvases; 720p/1080p short-edge output.
 - Named, local project saves and reopen.
@@ -67,7 +67,7 @@ Only run installation against a device you intend to modify. No device installat
 2. Edit on the horizontal timeline below the player. To remove an interior section, tap its start in the thumbnails and tap **Split**, then tap its end and **Split** again. Swipe to browse more footage without moving the cut position. If the whole film fits, choose **2×** or higher to make room to scroll. Tap the middle piece and **Remove**; the gap closes. To trim an edge, put the white line at the cut and choose **Trim → Trim start to line** or **Trim end to line**. Hold and drag a segment onto another to reorder, or choose **Move → Position**. **Undo** reverses one edit. For exact source seconds, **Clip tools → Cut** still offers **Keep range** and **Delete range**.
 3. Tap the diamond on the thumbnail strip at the join between two clips. The **Edit transition** dialog names both clips. Choose **Cut**, **Fade through black**, or **Fade through white**, set the duration for a fade, then tap **Apply**. **Cancel** keeps the existing join. To set every join at once, use the clip tools’ **Transition** tab and **Apply to every cut**.
 4. Use **Look**, **Text** (tap **Apply caption**) and **Audio** for clip-level edits. For spoken captions, open **Subtitles → Generate subtitles from voice**, review/edit each cue, and choose its size and position.
-5. Tap **+ Music** in the lane below the footage. The colored band shows where the song plays. Tap the lane to place its start at the playhead, replace it or remove it. In **Music & song volume**, trim its source range and adjust volume, mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
+5. Tap **+ Music** in the lane below the footage. Tap **Preview** beside a built-in song, then **Use track**, or tap **Choose audio file…** to import your own. The colored band shows where the song plays. Tap the lane to place its start at the playhead, replace it or remove it. In **Music & song volume**, trim its source range and adjust volume, mute, looping and fades. **Audition song** plays it alone and pauses video preview. Music never extends the film.
 6. Choose canvas/resolution and tap **Save**. Project saves are explicit, not automatic. v1–v3 projects migrate to schema 4 in memory when opened; their files change only when saved.
 7. Press **Play** in the main player. Tap the video to show controls, then **Full screen** to hide the editor and system bars. Full screen matches the current video’s orientation. Portrait and landscape videos start in **Fill** and stay filled when you rotate. The picture—not the surrounding project canvas—covers the display without stretching. Edges may be cropped. If the file itself contains black borders, tap the video and move **Zoom** to crop further. **Fit entire film** shows the export framing again. Under **Orientation**, choose **Portrait**, **Landscape** or **Follow device**. If Android boxes the app into a smaller window rather than rotating, playback follows the device instead. A square video starts fitted. **Exit full screen** or Android Back returns to editing at the same position. These display options do not affect export.
 8. Tap **Export MP4** and keep the app visible. Open the result from the completion card or your gallery's `Movies/PocketCut` folder.
@@ -75,6 +75,16 @@ Only run installation against a device you intend to modify. No device installat
 Retain the original media files. Saved projects reference content URIs; moving/removing files or revoking provider permissions may prevent reopening/export. Project JSON is not a portable media bundle. Uninstalling removes app-private projects. Unsaved edits and in-memory history do not survive process death.
 
 The app has no `INTERNET` permission, account, analytics, or cloud processing. A document provider may itself download a cloud file; select already-local files for offline editing. The build tools need internet for dependencies, not the installed editor.
+
+## Included music
+
+| Track | Length | Style |
+| --- | --- | --- |
+| Paper Lanterns | 1:12 | Mellow keys and brushed drums, 80 BPM |
+| Sidewalk Steps | 1:36 | Upbeat plucked synth and bass, 120 BPM |
+| Blue Hour Drift | 2:00 | Ambient pads and bells, 72 BPM |
+
+All three tracks ship in the APK and work offline. The [music license](app/src/main/assets/licenses/pocketcut-original-music.txt) covers both the compositions and recordings, including monetized videos and client work. It does not cover imported music. The optional [score and renderer](scripts/render_sample_music.mjs) uses no third-party sounds; Node and FFmpeg are needed only to regenerate the checked-in audio.
 
 ## Offline voice captions
 

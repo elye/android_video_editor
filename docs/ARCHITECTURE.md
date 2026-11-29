@@ -103,6 +103,12 @@ Unknown effects fail closed instead of silently disappearing. Opening a newer pr
 - `SegmentEditor` maps the cut line through `FilmClock`, checks minimum retained lengths, and delegates to existing `Timeline` operations. One split, trim, removal, or completed reorder is one undo snapshot. A split selects the right piece; moving selects the moved piece; deleting selects a surviving neighbor. Hitting Undo remains possible after deleting the last clip. The UI offers direct destinations as an alternative to drag-and-drop. Join diamonds act on an adjacent pair without changing clip selection.
 - The music lane uses `MusicPlan` to show the audible interval, including offset, trimming, looping and the end-of-film cap. Its picker, start-at-line, replace and remove actions edit the existing music bed; there is no separate preview-only track model. This change keeps schema 4 and the existing composition/export graph. A second overlapping video track still requires real compositing.
 
+## v0.5.2 bundled music
+
+`SampleMusic` defines stable slugs, titles and recording durations. A non-exported, read-only provider resolves only those exact URIs to uncompressed `res/raw` M4A slices in the APK. Projects persist the ordinary `MusicTrack` and a stable `content://…/tracks/<slug>` reference, never a build-specific resource ID, filesystem cache path or picker grant. Preserve existing slugs and recordings in future releases. Imported files still use the system picker and retained read grants.
+
+The library releases the film player while open and owns at most one solo audition. Preview does not mutate history. Use/Replace commits one normal undoable music edit; thereafter trimming, looping, mixing, reopening and export use the existing paths with no special render logic. Packaged audio is generated ahead of time; no synthesis, download or extra permission is needed at runtime.
+
 ## Bigger feature additions
 
 Not every future feature fits an effect:

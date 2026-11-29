@@ -1,5 +1,12 @@
 # Validation record
 
+## v0.5.2: bundled original music
+
+- `bash scripts/check.sh --offline` passed (102 core + 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint). The debug APK identifies as 0.5.2, code 11, and passed signature and alignment checks. Inspected the ZIP to confirm the three M4A resources are stored uncompressed and byte-identical to their source files, and the music license is packaged under `assets/licenses/`.
+- FFprobe measured 72.000 s (Paper Lanterns), 96.000 s (Sidewalk Steps) and 120.000 s (Blue Hour Drift), all stereo 44.1 kHz AAC. The recordings total 4,264,024 bytes. FFmpeg full-track EBU R128 scans measured −16.0 LUFS integrated for each track; true peaks were −1.4, −2.1 and −4.9 dBFS respectively.
+- All 29 instrumentation tests passed on the isolated API 35 arm64 AVD. Each private catalogue URI yielded the expected AAC format and duration; a nonzero PCM waveform was decoded near the end of each recording. The picker test exercised actual preview playback, cancel without changing the project, add, replace and undo. It also passed at 720×1280/density 320 (360 dp wide).
+- Saved and reopened a project using a trimmed second of Sidewalk Steps over a video-only blue fixture; the normal export engine published its MP4 and the decoded exported audio had nonzero peaks across most bins. The test cleaned up only its own project and media entries. Evidence: `app/build/reports/sample-music-api35/`. No physical device or listening-panel check was performed.
+
 ## v0.5.1: independent timeline scrolling
 
 - `bash scripts/check.sh --offline` passed: 102 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint. The 0.5.1 debug APK (code 10) passed signature and alignment checks.

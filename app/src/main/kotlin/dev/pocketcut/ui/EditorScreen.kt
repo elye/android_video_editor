@@ -48,10 +48,12 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var expanded by rememberSaveable(state.project.id) { mutableStateOf(false) }
     var auditioning by remember(state.project.id, state.project.music?.uri) { mutableStateOf(false) }
     LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
+    var musicLibrary by rememberSaveable(state.project.id) { mutableStateOf(false) }
+    fun openMusicLibrary() { auditioning = false; musicLibrary = true }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), vm::importVideos)
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importMusic) }
     val enabled = !state.locked
-    val showFilm = state.project.clips.isNotEmpty() && !state.exporting && !state.captioning && !auditioning
+    val showFilm = state.project.clips.isNotEmpty() && !state.exporting && !state.captioning && !auditioning && !musicLibrary
     val immersive = showFilm && expanded
     var pausedAtFrame by remember(state.project.clips, state.project.music, state.project.output, showFilm) { mutableStateOf(false) }
     fun selectAt(id: String, filmMs: Long) {
@@ -135,7 +137,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                         onRedo = { vm.redo(); resetCursor(cursor.coerceAtMost(vm.state.value.project.durationMs)) },
                         onSeek = { ms -> clock.displayedClip(ms)?.let { selectAt(it.id, ms) } },
                         onEdit = { id, action, dest -> vm.editSegment(state.project, id, cursor, action, dest)?.let(::resetCursor) }, onJoin = { left, right -> editingJoin = left to right },
-                        onPickMusic = { musicPicker.launch(arrayOf("audio/*")) },
+                        onPickMusic = ::openMusicLibrary,
                         onStartMusic = { vm.change { it.copy(music = it.music?.copy(startAtMs = cursor)) } },
                         onRemoveMusic = { auditioning = false; vm.change { it.copy(music = null) } })
                 }
@@ -205,7 +207,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                 item {
                     key(state.project.music?.uri) {
                         MusicControls(state.project.music, state.project.durationMs, enabled, auditioning, { auditioning = it },
-                            onPick = { musicPicker.launch(arrayOf("audio/*")) }, vm = vm)
+                            onPick = ::openMusicLibrary, vm = vm)
                     }
                 }
             }
@@ -224,6 +226,10 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         }
     }
 
+    if (musicLibrary && enabled) MusicLibraryDialog(replacing = state.project.music != null,
+        onPickFile = { musicLibrary = false; musicPicker.launch(arrayOf("audio/*")) },
+        onUse = { song -> vm.change { it.copy(music = song.track(context)) }; musicLibrary = false },
+        onDismiss = { musicLibrary = false })
     editingJoin?.let { (fromId, toId) ->
         val index = state.project.clips.indexOfFirst { it.id == fromId }
         val from = state.project.clips.getOrNull(index)
