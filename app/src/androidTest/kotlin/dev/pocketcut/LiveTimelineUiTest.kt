@@ -135,6 +135,32 @@ class LiveTimelineUiTest {
         assertSame(snapshot, vm.state.value.project)
     }
 
+    @Test fun musicFadePresetsUpdateOnlyTheChosenFadeAndStayInSyncWithItsSlider() {
+        val first = SampleMusic.LANTERNS.track(instrumentation.targetContext)
+        val second = SampleMusic.DRIFT.track(instrumentation.targetContext)
+        val vm = clipSetup(listOf(fixture("blue", 1000)), listOf(first, second))
+        ui.onNodeWithTag("music-beyond-end").performScrollTo().performClick()
+        fun preset(fade: String, value: String) = ui.onNode(hasText("$value s") and
+            hasAnyAncestor(hasContentDescription("$fade presets")))
+        fun check(inMs: Long, outMs: Long) = ui.runOnIdle {
+            assertEquals(listOf(first, second.copy(fadeInMs = inMs, fadeOutMs = outMs)), vm.state.value.project.musicTracks)
+        }
+        preset("Fade in", "2.5").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        check(2500, 0)
+        preset("Fade out", "7.5").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        check(2500, 7500)
+        preset("Fade in", "5").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
+        text("Fade in · 5 s").assertExists()
+        check(5000, 7500)
+        preset("Fade in", "5").performClick() // Already selected: no extra undo step.
+        ui.runOnIdle { vm.undo() }; check(2500, 7500)
+        preset("Fade in", "2.5").assertIsSelected()
+        ui.onNodeWithContentDescription("Fade in").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(3.125f) }
+        check(3125, 7500)
+        for (value in listOf("2.5", "5", "7.5")) preset("Fade in", value).assertIsNotSelected()
+        preset("Fade out", "7.5").assertIsSelected()
+    }
+
     @Test fun makeRoomForSecondClipThenEditItsOwnFadesJoinAndOrder() {
         val first = SampleMusic.LANTERNS.track(instrumentation.targetContext)
         val second = SampleMusic.STEPS.track(instrumentation.targetContext)
@@ -144,6 +170,8 @@ class LiveTimelineUiTest {
             tag(tagName).performScrollTo().performTextReplacement(seconds)
             tag("apply-$tagName").performScrollTo().performClick()
         }
+        fun fade(label: String) = ui.onNodeWithContentDescription(label).performScrollTo()
+        fun setFade(label: String, seconds: Float) = fade(label).performSemanticsAction(SemanticsActions.SetProgress) { it(seconds) }
         fun close() { tag("close-music-inspector").performClick() }
         fun select(id: String) {
             tag("music-clip-selector").performScrollTo().performClick(); tag("select-music-$id").performClick()
@@ -153,7 +181,18 @@ class LiveTimelineUiTest {
         tag("edit-previous-music").performScrollTo().performClick()
         tag("music-trim-end").performScrollTo().performTextReplacement("0.6")
         text("Trim song").performScrollTo().performClick()
-        setTime("music-fade-in", "0.1"); setTime("music-fade-out", "0.2")
+        val beforeDrag = vm.state.value.project
+        val slider = fade("Fade in")
+        slider.performTouchInput {
+            down(centerLeft); moveTo(center); moveTo(Offset(width * .75f, centerY))
+        }
+        ui.runOnIdle { assertSame(beforeDrag, vm.state.value.project) }
+        slider.performTouchInput { up() }
+        ui.runOnIdle {
+            assertTrue(vm.state.value.project.musicTracks.first().fadeInMs in 6_000..9_000)
+            vm.undo(); assertEquals(beforeDrag, vm.state.value.project)
+        }
+        setFade("Fade in", .1f); setFade("Fade out", .2f)
         tag("music-join-overlap").performScrollTo().performClick(); setTime("music-overlap", "0.15")
         val editedFirst = vm.state.value.project.musicTracks.first()
         assertEquals(600L, editedFirst.trimEndMs); assertEquals(100L, editedFirst.fadeInMs)
@@ -162,7 +201,7 @@ class LiveTimelineUiTest {
         tag("music-join-cut").performScrollTo().performClick(); assertEquals(0L, vm.state.value.project.musicTracks.first().crossfadeToNextMs)
         tag("music-join-overlap").performScrollTo().performClick(); setTime("music-overlap", "0.15")
         select(second.id); tag("music-film-range").assertTextEquals("In film: 0.45–1 s")
-        setTime("music-fade-in", "0.03"); setTime("music-fade-out", "0.04")
+        setFade("Fade in", .03f); setFade("Fade out", .04f)
         val editedSecond = vm.state.value.project.musicTracks.last()
         assertEquals(30L, editedSecond.fadeInMs); assertEquals(40L, editedSecond.fadeOutMs)
         assertEquals(editedFirst, vm.state.value.project.musicTracks.first())

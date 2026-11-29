@@ -9,11 +9,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.pocketcut.core.*
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /** Drafts belong to the selected clip, not its URI (two clips may use the same source). */
 @Composable
@@ -75,8 +78,8 @@ internal fun MusicClipInspector(tracks: List<MusicTrack>, track: MusicTrack, lay
                 }
                 FilterChip(selected = track.volume == 0f, onClick = { onUpdate(track.id) { it.copy(volume = if (it.volume == 0f) .35f else 0f) } },
                     label = { Text("Mute this clip") })
-                TimeSetting("Fade in (s)", "music-fade-in", track.fadeInMs, 10_000L) { fade -> onUpdate(track.id) { it.copy(fadeInMs = fade) } }
-                TimeSetting("Fade out (s)", "music-fade-out", track.fadeOutMs, 10_000L) { fade -> onUpdate(track.id) { it.copy(fadeOutMs = fade) } }
+                MusicFadeSlider("Fade in", track.fadeInMs) { fade -> onUpdate(track.id) { it.copy(fadeInMs = fade) } }
+                MusicFadeSlider("Fade out", track.fadeOutMs) { fade -> onUpdate(track.id) { it.copy(fadeOutMs = fade) } }
                 if (placement != null && plan != null && plan.durationMs > 0) Text(
                     "Clip fades: ${TimeInput.seconds(placement.envelope.fadeInMs)} s in / ${TimeInput.seconds(placement.envelope.fadeOutMs)} s out. These also apply during a crossfade.",
                     style = MaterialTheme.typography.bodySmall)
@@ -110,6 +113,25 @@ internal fun MusicClipInspector(tracks: List<MusicTrack>, track: MusicTrack, lay
         }
     }, confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("close-music-inspector")) { Text("Done") } },
         dismissButton = { TextButton(onClick = { onPick(null) }) { Text("+ Add clip") } })
+}
+
+private val musicFadePresetsMs = listOf(2_500L, 5_000L, 7_500L)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MusicFadeSlider(label: String, durationMs: Long, onCommit: (Long) -> Unit) {
+    Column {
+        CommitSlider(label, durationMs / 1_000f, 0f..10f, enabled = true,
+            formatValue = { "${TimeInput.seconds((it * 1_000).roundToLong())} s" }) { seconds ->
+            onCommit((seconds * 1_000).roundToLong())
+        }
+        FlowRow(Modifier.semantics { contentDescription = "$label presets" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            musicFadePresetsMs.forEach { ms ->
+                FilterChip(selected = ms == durationMs, onClick = { if (ms != durationMs) onCommit(ms) },
+                    label = { Text("${TimeInput.seconds(ms)} s") })
+            }
+        }
+    }
 }
 
 @Composable

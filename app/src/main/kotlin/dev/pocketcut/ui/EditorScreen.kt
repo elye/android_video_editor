@@ -23,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -386,8 +389,11 @@ internal fun CommitSlider(label: String, value: Float, range: ClosedFloatingPoin
     formatValue: (Float) -> String = { String.format(Locale.ROOT, "%.2f", it) }, commit: (Float) -> Unit) {
     var pending by remember(value) { mutableFloatStateOf(value) }
     Column {
-        Text("$label · ${formatValue(pending)}", style = MaterialTheme.typography.labelLarge)
-        Slider(value = pending, onValueChange = { pending = it }, valueRange = range, enabled = enabled, onValueChangeFinished = { commit(pending) })
+        val displayValue = formatValue(pending)
+        Text("$label · $displayValue", style = MaterialTheme.typography.labelLarge)
+        Slider(value = pending, onValueChange = { pending = it }, valueRange = range, enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = label; stateDescription = displayValue },
+            onValueChangeFinished = { commit(pending) })
     }
 }
 
