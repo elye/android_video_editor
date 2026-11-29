@@ -35,7 +35,7 @@ data class EditorState(
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
-    private val history = ProjectHistory()
+    private val history = ProjectHistory(Project(matchFirstVideo = true))
     private var savedSnapshot = history.current
     private val repository = ProjectRepository(application)
     private val media = MediaRepository(application)
@@ -68,7 +68,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun redo() { if (!state.value.locked) { history.redo(); refresh() } }
     fun newProject() {
         if (state.value.locked) return
-        history.reset(Project()); savedSnapshot = history.current
+        history.reset(Project(matchFirstVideo = true)); savedSnapshot = history.current
         mutableState.update { EditorState(history.current, savedProjects = it.savedProjects) }
     }
 
@@ -87,19 +87,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (uris.isEmpty()) return
         withBusy {
             require(history.current.clips.size + uris.size <= 200) { "This version supports at most 200 clips" }
-            val imported = mutableListOf<VideoClip>()
+            val imported = mutableListOf<ImportedVideo>()
             val failures = mutableListOf<String>()
             for (uri in uris) {
                 try {
-                    val clip = media.video(uri)
-                    Project(clips = listOf(clip)).validate()
-                    imported.add(clip)
+                    val video = media.video(uri)
+                    Project(clips = listOf(video.clip)).validate()
+                    imported.add(video)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failures.add(e.message ?: "Unsupported video") }
             }
             if (imported.isNotEmpty()) {
-                history.apply(history.current.copy(clips = history.current.clips + imported))
-                mutableState.update { it.copy(selectedId = imported.first().id) }
+                history.apply(history.current.appendVideos(imported.map { it.clip }, imported.first().canvas))
+                mutableState.update { it.copy(selectedId = imported.first().clip.id) }
                 refresh()
             }
             message(if (failures.isEmpty()) "Added ${imported.size} video(s)" else "Added ${imported.size}; ${failures.size} failed: ${failures.first()}")

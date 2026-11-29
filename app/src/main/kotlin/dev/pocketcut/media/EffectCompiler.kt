@@ -8,6 +8,7 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.*
 import dev.pocketcut.core.*
@@ -33,11 +34,19 @@ object EffectCompiler {
             .setStartPositionMs(clip.trimStartMs).setEndPositionMs(clip.trimEndMs).build())
         .build()
 
-    fun videoEffects(clip: VideoClip, output: OutputSettings): List<Effect> = buildList {
+    fun videoEffects(clip: VideoClip, output: OutputSettings, onPictureAspect: ((Float) -> Unit)? = null): List<Effect> = buildList {
         add(ScaleAndRotateTransformation.Builder()
             .setRotationDegrees(clip.rotation.toFloat())
             .setScale(if (clip.mirrored) -1f else 1f, 1f).build())
-        add(Presentation.createForWidthAndHeight(output.width, output.height, Presentation.LAYOUT_SCALE_TO_FIT))
+        val fit = Presentation.createForWidthAndHeight(output.width, output.height, Presentation.LAYOUT_SCALE_TO_FIT)
+        // Observe Media3's actual post-rotation raster, before our fit adds bars. This works
+        // for reopened projects and rotation tags without another decoder or metadata read.
+        add(if (onPictureAspect == null) fit else object : MatrixTransformation by fit {
+            override fun configure(inputWidth: Int, inputHeight: Int): Size {
+                onPictureAspect(inputWidth.toFloat() / inputHeight)
+                return fit.configure(inputWidth, inputHeight)
+            }
+        })
         // Color adjustments precede text regardless of the order in which controls were used.
         clip.effects.filter { it.type != "caption" }.forEach { add(compile(it)) }
         // Animated clips draw their title after the camera, so zoom/pan cannot crop the text.

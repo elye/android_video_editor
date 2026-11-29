@@ -83,7 +83,6 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         if (state.exporting || state.captioning) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    if (immersive) ImmersiveFilmWindow()
     BackHandler(enabled = immersive) { expanded = false }
     BackHandler(enabled = !immersive && (state.dirty || state.exporting || state.captioning)) {
         if (state.exporting || state.captioning) vm.message("Cancel or finish the current operation before leaving") else request("exit")
@@ -94,7 +93,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { if (!immersive) SnackbarHost(snackbar) },
         contentWindowInsets = if (immersive) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = { if (!immersive) TopAppBar(
             title = { Column {
@@ -117,7 +116,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     ) { padding ->
         EditorWorkspace(padding, immersive, state.project.output, editorList, preview = { modifier ->
             if (showFilm) key(state.project.id) {
-                FilmPreview(state.project, immersive, modifier, onExpand = { expanded = !expanded },
+                FilmPreview(state.project, clock.displayedClip(filmPosition), immersive, modifier, onExpand = { expanded = !expanded },
                     initialPosition = { filmPosition }, seekMs = seekRequest, onSeekHandled = { seekRequest = null },
                     onPosition = { ms, paused -> filmPosition = ms; pausedAtFrame = paused })
             }
@@ -216,7 +215,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     Section("Canvas & output") {
                         ChoiceRow(Canvas.entries, state.project.output.canvas, enabled, { when (it) {
                             Canvas.LANDSCAPE -> "16:9"; Canvas.PORTRAIT -> "9:16"; Canvas.SQUARE -> "1:1"
-                        } }) { canvas -> vm.change { it.copy(output = it.output.copy(canvas = canvas)) } }
+                        } }) { canvas -> vm.change { it.selectCanvas(canvas) } }
+                        if (state.project.matchFirstVideo) Text("The first video sets the canvas unless you choose one here.", style = MaterialTheme.typography.bodySmall)
                         ChoiceRow(listOf(720, 1080), state.project.output.shortEdge, enabled, { "${it}p" }) { size ->
                             vm.change { it.copy(output = it.output.copy(shortEdge = size)) }
                         }

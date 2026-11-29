@@ -53,12 +53,12 @@ The first-slice rows below are implemented in source and build-checked, not devi
 | Undo / redo | Proposed | Implemented; core tested, bounded in-memory history | Undo a split; redo it; a new edit clears redo |
 | Speed | Listing | Implemented fixed 0.5x–2x | Check exported duration and A/V sync |
 | Rotate / mirror | Documented Media3 capability | Implemented | Preview/export the same orientation |
-| Canvas | Proposed | Implemented 16:9, 9:16, 1:1; 720p/1080p | Inspect output dimensions; verify letterboxing |
+| Canvas | Proposed | First imported clip selects 16:9, 9:16 or 1:1 using display orientation; explicit and saved canvases win. 720p/1080p | Inspect output dimensions; verify letterboxing |
 | Text | Listing | Implemented static per-clip text | Text persists on reopen and appears in export |
 | Offline voice subtitles | User request + Vosk/API evidence | Implemented English generation, editable timed cues, preview/export; core/PCM tests pass | Generate in airplane mode; review timing/text after trims, splits, speed changes and export |
 | Filters | Listing + Media3 | Implemented brightness, contrast, saturation, monochrome | Compare the clip's appearance in film preview with export |
 | Original audio | Proposed | Implemented; PCM gain tested | Export volume 0 and 1 variants |
-| Whole-film preview | Requested; Media3 experimental `CompositionPlayer` | Default inline player and immersive fit/fill; API 35 verifies two-clip playback, same player and position through expand/collapse, paused pixels and Back. Physical-device parity unverified | Play two distinct clips across the join; seek, hear the mix and return to editing without export |
+| Whole-film preview | Requested; Media3 experimental `CompositionPlayer` | Inline player; full-screen match-video, portrait, landscape or follow-device orientation. Fill scales the active picture instead of its padded canvas; optional 1–4× zoom crops borders in the source. Fit retains export framing. API 35 verifies two-clip playback, same player and position through expand/collapse, paused pixels and Back. Physical-device parity unverified | Play two distinct clips across the join; seek, hear the mix and return to editing without export |
 | Music bed | Proposed | Implemented trim, start offset, loop toggle, volume/mute, fades, solo audition; core/PCM tested | Compare trimmed ranges, repeats, gain and full-bed fades in export |
 | Projects | Proposed | Implemented local named saves and reopen | Reopen after process restart; fail clearly on revoked grants |
 | MP4 export | Media3 docs | Implemented progress, cancellation and gallery publishing | Decode output on real Android hardware |

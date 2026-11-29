@@ -69,7 +69,21 @@ data class MusicTrack(
 }
 
 @Serializable
-enum class Canvas { LANDSCAPE, PORTRAIT, SQUARE }
+enum class Canvas {
+    LANDSCAPE, PORTRAIT, SQUARE;
+
+    companion object {
+        fun fromVideo(width: Int?, height: Int?, rotationDegrees: Int?): Canvas? {
+            if (width == null || width <= 0 || height == null || height <= 0) return null
+            val quarterTurn = Math.floorMod(rotationDegrees ?: 0, 180) == 90
+            return when {
+                width == height -> SQUARE
+                (width > height) != quarterTurn -> LANDSCAPE
+                else -> PORTRAIT
+            }
+        }
+    }
+}
 
 @Serializable
 data class OutputSettings(val canvas: Canvas = Canvas.LANDSCAPE, val shortEdge: Int = 720) {
@@ -85,7 +99,17 @@ data class Project(
     val clips: List<VideoClip> = emptyList(),
     val music: MusicTrack? = null,
     val output: OutputSettings = OutputSettings(),
+    // Session-only: a loaded project always owns its saved canvas, even when it has no clips.
+    @kotlinx.serialization.Transient val matchFirstVideo: Boolean = false,
 ) {
+    fun appendVideos(videos: List<VideoClip>, firstCanvas: Canvas?): Project {
+        if (videos.isEmpty()) return this
+        val canvas = if (matchFirstVideo && clips.isEmpty()) firstCanvas ?: output.canvas else output.canvas
+        return copy(clips = clips + videos, output = output.copy(canvas = canvas), matchFirstVideo = false)
+    }
+
+    fun selectCanvas(canvas: Canvas) = copy(output = output.copy(canvas = canvas), matchFirstVideo = false)
+
     val durationMs: Long get() = clips.sumOf { it.outputDurationExactMs }.roundToLong()
 
     fun validate() {

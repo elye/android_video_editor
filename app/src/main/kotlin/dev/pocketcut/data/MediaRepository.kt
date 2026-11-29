@@ -6,11 +6,14 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
+import dev.pocketcut.core.Canvas
 import dev.pocketcut.core.MusicTrack
 import dev.pocketcut.core.Project
 import dev.pocketcut.core.VideoClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal data class ImportedVideo(val clip: VideoClip, val canvas: Canvas?)
 
 class MediaRepository(private val context: Context) {
     private val resolver get() = context.contentResolver
@@ -28,7 +31,7 @@ class MediaRepository(private val context: Context) {
         if (it.moveToFirst()) it.getString(0) else null
     } ?: "Local media"
 
-    suspend fun video(uri: Uri): VideoClip = withContext(Dispatchers.IO) {
+    internal suspend fun video(uri: Uri): ImportedVideo = withContext(Dispatchers.IO) {
         persist(uri)
         val metadata = MediaMetadataRetriever()
         try {
@@ -36,7 +39,10 @@ class MediaRepository(private val context: Context) {
             require(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes") { "Selected file has no supported video track" }
             val duration = metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                 ?: error("Cannot read this video's duration")
-            VideoClip(uri = uri.toString(), name = displayName(uri), sourceDurationMs = duration)
+            fun number(key: Int) = metadata.extractMetadata(key)?.toIntOrNull()
+            val canvas = Canvas.fromVideo(number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),
+                number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION))
+            ImportedVideo(VideoClip(uri = uri.toString(), name = displayName(uri), sourceDurationMs = duration), canvas)
         } finally { metadata.release() }
     }
 

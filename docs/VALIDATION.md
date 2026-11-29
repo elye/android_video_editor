@@ -1,5 +1,18 @@
 # Validation record
 
+## v0.4.4: full-screen picture coverage
+
+- Reproduced on 0.4.3 with a rotation-tagged portrait clip fitted inside an existing 16:9 canvas: even with Fill selected, both side samples in a landscape window were `#000000`. Separately, with Android ignoring orientation requests, window-manager diagnostics showed a 720×540 compatibility window inside a 720×1600 display. These are distinct from borders encoded in source pixels.
+- `bash scripts/check.sh --offline` passed (97 core + 34 app JVM tests; 5 Python packaging tests; debug/test APKs and lint). APK metadata identifies 0.4.4, code 8; signature and alignment verified. No personal device used.
+- All 22 instrumentation tests passed on the isolated API 35 arm64 emulator at 720×1600. All six viewport tests passed again at 900×1200 with a simulated camera cutout. The test plays the tagged portrait shot inside a 16:9 project, samples within three pixels of each portrait display edge, switches to landscape while paused, compares Fill and Fit pixels, and seeks to a differently shaped second shot. Player identity and project snapshot are preserved. A separate 9:16 H.264 fixture has black borders encoded around a centered green rectangle: its corners remain black by default, turn green in playback at 3× zoom, and return to black in Fit.
+- The restricted-orientation test passed separately with `ignoreOrientationRequest=true`, comparing the actual PlayerView dimensions to a full display screenshot after requesting landscape. Evidence: `app/build/reports/picture-fill-api35/`. Physical phone/OEM behavior and the reported user's particular movie were not tested.
+
+## v0.4.3: portrait framing and full-screen orientation
+
+- `bash scripts/check.sh --offline` passed: 96 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint. The 0.4.3 debug APK (code 7) passed signature and alignment checks. Core tests include square, missing dimensions, quarter-turn rotation, multi-import, manual/saved canvas and undo/redo.
+- All 19 Android instrumentation tests passed on the isolated API 35 arm64 emulator with a 720×1600 display. Real H.264 fixtures contain red, green and blue bands: one is coded 180×320; the other is 320×180 with a 90° display matrix. Both went through the editor import path. With the film paused, screen pixels at 3% and 97% on both axes show the expected colours in full-screen Fill. The tests also check match-film on a landscape project, portrait/landscape overrides, playing/paused continuity, player/view identity and Back restoring the editor orientation policy. All three viewport tests also passed at 720×1280.
+- Picker-to-export check: opened the tagged portrait file from Downloads, entered full screen, compared the same upper pixel (red in Fill, black in Fit), then chose Follow device. With Android auto-rotate enabled, simulated gravity rotated the window to 1600×720 and back to 720×1600. A separate playing pass showed 0:01 in portrait, 0:04 in landscape and 0:06 back in portrait. Exited and exported from the editor. `ffprobe`: 12.000 s H.264, coded 1280×720 with 90° rotation (display 720×1280), plus AAC. Decoded upright pixels at 3 s were red above, green in the middle and blue below. Captures, MP4 and instrumentation log: `app/build/reports/portrait-api35/`. Physical phones, foldables and vendor-specific orientation restrictions are unverified.
+
 ## v0.4.2: inline film preview and full screen
 
 - `bash scripts/check.sh --offline` passed (93 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds and lint). The debug APK identifies as 0.4.2, code 6, and passed signature and alignment checks.

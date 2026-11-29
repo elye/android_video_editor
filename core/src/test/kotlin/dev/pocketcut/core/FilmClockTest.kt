@@ -60,6 +60,14 @@ class FilmClockTest {
         assertNull(empty.relativeSourceMs("a", 0))
     }
 
+    @Test fun displayedFrameFollowsTheJoinAndHoldsTheFinalClipAtEof() {
+        assertNull(clock.displayedClip(-1))
+        assertEquals(clips[0], clock.displayedClip(100))
+        assertEquals(clips[1], clock.displayedClip(101))
+        assertEquals(clips.last(), clock.displayedClip(537))
+        assertNull(FilmClock(emptyList()).displayedClip(0))
+    }
+
     @Test fun rulerMarksKeepAbsoluteSourceTimesAtEveryZoom() {
         for (zoom in listOf(1, 2, 4, 8)) {
             val ruler = ReviewRuler(clips, zoom)

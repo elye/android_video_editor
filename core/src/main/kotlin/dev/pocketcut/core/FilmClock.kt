@@ -24,6 +24,10 @@ class FilmClock(clips: List<VideoClip>) {
         return positionAt(filmMs)?.takeIf { it.clip.id == clipId }?.relativeSourceMs
     }
 
+    /** The last frame stays on screen when the player reports the exclusive end tick. */
+    fun displayedClip(filmMs: Long): VideoClip? = positionAt(filmMs)?.clip
+        ?: clips.lastOrNull()?.takeIf { filmMs >= durationExactMs }
+
     internal data class Position(val clip: VideoClip, val clipIndex: Int, val relativeSourceMs: Long)
 
     internal fun positionAt(filmMs: Long): Position? {

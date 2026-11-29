@@ -13,13 +13,14 @@ import dev.pocketcut.core.MusicPlan
 
 @androidx.annotation.OptIn(UnstableApi::class)
 object CompositionFactory {
-    fun create(project: Project): Composition {
+    fun create(project: Project, onPictureAspect: ((clipId: String, aspect: Float) -> Unit)? = null): Composition {
         project.validate()
         require(project.clips.isNotEmpty()) { "Add at least one video before exporting" }
         val items = project.clips.map { clip ->
             val item = EditedMediaItem.Builder(EffectCompiler.mediaItem(clip))
                 .setDurationUs(clip.sourceDurationMs * 1_000)
-                .setEffects(Effects(listOf(VolumeProcessor(clip.volume)), EffectCompiler.videoEffects(clip, project.output)))
+                .setEffects(Effects(listOf(VolumeProcessor(clip.volume)), EffectCompiler.videoEffects(clip, project.output,
+                    onPictureAspect?.let { report -> { aspect -> report(clip.id, aspect) } })))
             if (clip.speed != 1f) item.setSpeed(object : SpeedProvider {
                 override fun getSpeed(timeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
