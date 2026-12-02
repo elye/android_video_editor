@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -19,6 +18,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -32,9 +33,15 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-internal fun OpenProjectDialog(projects: List<SavedProject>, loading: Boolean, enabled: Boolean, listState: LazyListState,
-    onOpen: (String) -> Unit, onRename: (SavedProject) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Open project") }, text = {
+internal fun OpenProjectDialog(projects: List<SavedProject>, loading: Boolean, enabled: Boolean, listState: LazyListState, notice: String?,
+    onOpen: (String) -> Unit, onRename: (SavedProject) -> Unit, onDelete: (SavedProject) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Open project")
+            if (notice != null) Text(notice, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+    }, text = {
         when {
             loading -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -50,18 +57,23 @@ internal fun OpenProjectDialog(projects: List<SavedProject>, loading: Boolean, e
                     contentPadding = PaddingValues(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(projects, key = { it.id }) { project ->
                         Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.medium) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).testTag("saved-project-${project.id}")
+                            Column(Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth().testTag("saved-project-${project.id}")
                                     .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Open ${project.name}") { onOpen(project.id) }
-                                    .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val count = if (project.clips == 1) "1 clip" else "${project.clips} clips"
                                     Text("$count · Saved ${dateFormat.format(Date(project.modifiedAt))}",
                                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                TextButton(onClick = { onRename(project) }, enabled = enabled, modifier = Modifier
-                                    .testTag("rename-project-${project.id}").semantics { contentDescription = "Rename ${project.name}" }) { Text("Rename") }
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { onRename(project) }, enabled = enabled, modifier = Modifier
+                                        .testTag("rename-project-${project.id}").semantics { contentDescription = "Rename ${project.name}" }) { Text("Rename") }
+                                    TextButton(onClick = { onDelete(project) }, enabled = enabled,
+                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error), modifier = Modifier
+                                            .testTag("delete-project-${project.id}").semantics { contentDescription = "Delete ${project.name}" }) { Text("Delete") }
+                                }
                             }
                         }
                     }
@@ -69,6 +81,25 @@ internal fun OpenProjectDialog(projects: List<SavedProject>, loading: Boolean, e
             }
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } })
+}
+
+@Composable
+internal fun DeleteProjectDialog(target: SavedProject, isActive: Boolean, busy: Boolean, error: String?,
+    onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(onDismissRequest = { if (!busy) onCancel() }, title = { Text("Delete saved project?") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Permanently delete the local save of “${target.name}”? Your source files and exported videos will not be changed.")
+            if (isActive) Text("Your current edits will stay open as an unsaved draft.")
+            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("delete-project-error"))
+        }
+    }, confirmButton = {
+        if (error == null) Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.testTag("delete-project-confirm"),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
+            Text("Delete")
+        }
+    }, dismissButton = {
+        TextButton(onClick = onCancel, enabled = !busy, modifier = Modifier.testTag("delete-project-cancel")) { Text("Cancel") }
+    })
 }
 
 @Composable

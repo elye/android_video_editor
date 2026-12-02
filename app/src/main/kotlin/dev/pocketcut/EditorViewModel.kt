@@ -16,12 +16,16 @@ import kotlinx.coroutines.flow.update
 /** A picker result belongs to this edit snapshot and, for Replace, this exact music clip. */
 data class MusicPickerTarget(val snapshot: Project, val replaceId: String?, val pickingFile: Boolean = false)
 
-data class SavedProjectRename(val target: SavedProject, val name: String = target.name, val error: String? = null)
+data class SavedProjectRename(val target: SavedProject, val name: String = target.name, val error: String? = null,
+    val fromSave: Boolean = false)
+data class PendingProjectDeletion(val target: SavedProject, val token: ProjectDeleteToken? = null, val error: String? = null)
 
 data class EditorState(
     val project: Project,
     val nameDraft: String = project.name,
     val saveConflict: ProjectSaveResult.Conflict? = null,
+    val saveOptions: ProjectSaveResult.Existing? = null,
+    val deletion: PendingProjectDeletion? = null,
     val selectedId: String? = null,
     val selectedMusicId: String? = null,
     val musicPicker: MusicPickerTarget? = null,
@@ -38,16 +42,19 @@ data class EditorState(
     val exportedUri: Uri? = null,
     val message: String? = null,
     val savedProjects: List<SavedProject> = emptyList(),
+    val libraryNotice: String? = null,
     val rename: SavedProjectRename? = null,
 ) {
     val selected: VideoClip? get() = project.clips.find { it.id == selectedId }
     val selectedMusic: MusicTrack? get() = project.musicTracks.find { it.id == selectedMusicId }
-    val locked: Boolean get() = busy || exporting || captioning || saveConflict != null
+    val processing: Boolean get() = busy || exporting || captioning
+    val locked: Boolean get() = processing || saveConflict != null || saveOptions != null || rename != null || deletion != null
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val history = ProjectHistory(Project(matchFirstVideo = true))
-    private var savedSnapshot = history.current
+    // Null after deleting the open save: keep its history, but protect it as an unsaved draft.
+    private var savedSnapshot: Project? = history.current
     private val repository = ProjectRepository(application)
     private val media = MediaRepository(application)
     private val exporter = ExportEngine(application)
@@ -64,7 +71,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 ?: history.current.clips.firstOrNull()?.id,
             selectedMusicId = it.selectedMusicId?.takeIf { id -> history.current.musicTracks.any { track -> track.id == id } }
                 ?: history.current.musicTracks.firstOrNull()?.id,
-            canUndo = history.canUndo, canRedo = history.canRedo, dirty = history.current != savedSnapshot || draft != savedSnapshot.name)
+            canUndo = history.canUndo, canRedo = history.canRedo, dirty = history.current != savedSnapshot || draft != savedSnapshot?.name)
     }
     fun message(value: String) { mutableState.update { it.copy(message = value) } }
     fun consumeMessage() { mutableState.update { it.copy(message = null) } }
@@ -97,8 +104,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { EditorState(history.current, savedProjects = it.savedProjects) }
     }
 
-    private fun withBusy(block: suspend () -> Unit) {
-        if (state.value.locked) return
+    private fun withBusy(fromDialog: Boolean = false, block: suspend () -> Unit) {
+        if (state.value.processing || (!fromDialog && state.value.locked)) return
         mutableState.update { it.copy(busy = true) }
         viewModelScope.launch {
             try { block() }
@@ -198,35 +205,48 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refresh(nameDraft = value)
     }
 
-    fun save() = saveNamed(state.value.nameDraft)
-    fun dismissSaveConflict() { mutableState.update { it.copy(saveConflict = null) } }
+    fun save() = saveNamed(state.value.nameDraft, offerActions = true)
+    fun dismissSavePrompt() { mutableState.update { it.copy(saveConflict = null, saveOptions = null) } }
+
+    fun updateSavedProject() {
+        val options = state.value.saveOptions ?: return
+        dismissSavePrompt()
+        withBusy { finishSave(repository.updateExisting(history.current, options)) }
+    }
+    fun renameFromSave() {
+        val options = state.value.saveOptions ?: return
+        mutableState.update { it.copy(saveOptions = null, rename = SavedProjectRename(options.row, it.nameDraft, fromSave = true)) }
+    }
     fun confirmOverwrite() {
         val conflict = state.value.saveConflict ?: return
         val target = conflict.existing ?: return
-        dismissSaveConflict()
+        dismissSavePrompt()
         saveNamed(conflict.name, overwrite = target)
     }
     fun saveAs(name: String) {
-        if (state.value.saveConflict == null) return
-        dismissSaveConflict()
+        if (state.value.saveConflict == null && state.value.saveOptions == null) return
+        dismissSavePrompt()
         saveNamed(name, copyOnly = true)
     }
 
-    private fun saveNamed(name: String, overwrite: Project? = null, copyOnly: Boolean = false) = withBusy {
-        when (val result = repository.save(history.current, name, overwrite)) {
+    private fun saveNamed(name: String, overwrite: Project? = null, copyOnly: Boolean = false, offerActions: Boolean = false) = withBusy {
+        val snapshot = if (copyOnly || savedSnapshot == null) history.current.copy(id = newId()) else history.current
+        when (val result = repository.save(snapshot, name, overwrite, offerActions)) {
+            is ProjectSaveResult.Existing -> mutableState.update { it.copy(saveOptions = result) }
             is ProjectSaveResult.Conflict -> mutableState.update {
                 // A failed Save a copy must not offer to replace a different project instead.
                 it.copy(saveConflict = if (copyOnly) result.copy(existing = null) else result)
             }
-            is ProjectSaveResult.Saved -> {
-                val saved = result.project
-                // Don't let Undo on a newly activated copy point the editor back to the original file.
-                if (saved.id != history.current.id) history.reset(saved) else history.apply(saved)
-                savedSnapshot = saved
-                refresh(nameDraft = saved.name)
-                message("Saved “${saved.name}” on this device")
-            }
+            is ProjectSaveResult.Saved -> finishSave(result.project)
         }
+    }
+
+    private fun finishSave(saved: Project) {
+        // Don't let Undo on a newly activated copy point the editor back to the original file.
+        if (saved.id != history.current.id) history.reset(saved) else history.apply(saved)
+        savedSnapshot = saved
+        refresh(nameDraft = saved.name)
+        message("Saved “${saved.name}” on this device")
     }
     fun beginRename(target: SavedProject) {
         if (!state.value.locked && target in state.value.savedProjects) {
@@ -234,11 +254,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun editRename(name: String) {
-        if (!state.value.locked && name.length <= 100) mutableState.update { it.copy(rename = it.rename?.copy(name = name, error = null)) }
+        if (!state.value.processing && name.length <= 100) mutableState.update { it.copy(rename = it.rename?.copy(name = name, error = null)) }
     }
     fun cancelRename() { if (!state.value.busy) mutableState.update { it.copy(rename = null) } }
 
-    fun confirmRename() = withBusy {
+    fun confirmRename() = withBusy(fromDialog = true) {
         val draft = state.value.rename ?: return@withBusy
         val row = try { repository.rename(draft.target, draft.name) }
         catch (e: CancellationException) { throw e }
@@ -251,19 +271,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             return@withBusy
         }
-        if (row.id == savedSnapshot.id && row.id == history.current.id) {
-            val oldName = savedSnapshot.name
+        val baseline = savedSnapshot
+        if (baseline != null && row.id == baseline.id && row.id == history.current.id) {
+            val oldName = baseline.name
             val editorDraft = state.value.nameDraft
             history.renameSavedTitle(row.id, oldName, row.name)
-            savedSnapshot = savedSnapshot.copy(name = row.name)
-            refresh(nameDraft = if (editorDraft == oldName) row.name else editorDraft)
+            if (draft.fromSave && history.current.name != row.name) history.apply(history.current.copy(name = row.name))
+            savedSnapshot = baseline.copy(name = row.name)
+            refresh(nameDraft = if (draft.fromSave || editorDraft == oldName) row.name else editorDraft)
         }
         mutableState.update { s -> s.copy(rename = null, savedProjects = s.savedProjects.map {
             if (it.id == row.id) row else it
         }.sortedByDescending { it.modifiedAt }) }
     }
 
+    fun beginDelete(target: SavedProject) {
+        if (target !in state.value.savedProjects) return
+        withBusy {
+            mutableState.update { it.copy(deletion = PendingProjectDeletion(target)) }
+            try {
+                val token = repository.prepareDelete(target)
+                mutableState.update { it.copy(deletion = PendingProjectDeletion(target, token)) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showDeleteError(target, e) }
+        }
+    }
+    fun cancelDelete() { if (!state.value.busy) mutableState.update { it.copy(deletion = null) } }
+    fun confirmDelete() {
+        val token = state.value.deletion?.token ?: return
+        withBusy(fromDialog = true) {
+            try { repository.delete(token) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { showDeleteError(token.target, e); return@withBusy }
+            if (history.current.id == token.target.id) {
+                savedSnapshot = null
+                refresh() // No file write and no edit or undo history is lost.
+            }
+            mutableState.update { s -> s.copy(deletion = null, savedProjects = s.savedProjects.filterNot { it.id == token.target.id },
+                libraryNotice = "Deleted the local save of “${token.target.name}”") }
+        }
+    }
+    private suspend fun showDeleteError(target: SavedProject, error: Exception) {
+        // Consume the rejected token; the user must select a fresh row and confirm again.
+        mutableState.update { it.copy(deletion = PendingProjectDeletion(target, error = error.message ?: "Could not delete the saved project")) }
+        val listing = repository.list()
+        mutableState.update { it.copy(savedProjects = listing.projects) }
+    }
+
     fun listProjects() = withBusy {
+        mutableState.update { it.copy(libraryNotice = null) }
         val listing = repository.list()
         mutableState.update { it.copy(savedProjects = listing.projects) }
         if (listing.unreadableCount > 0) message("${listing.unreadableCount} unreadable or newer project(s) were left untouched")

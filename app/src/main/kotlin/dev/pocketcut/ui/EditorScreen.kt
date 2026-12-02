@@ -270,15 +270,18 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             }
         } else LaunchedEffect(editingJoin) { editingJoin = null }
     }
+    state.saveOptions?.let { options -> ExistingProjectSaveDialog(options, onUpdate = vm::updateSavedProject,
+        onRename = vm::renameFromSave, onSaveAs = vm::saveAs, onCancel = vm::dismissSavePrompt) }
     state.saveConflict?.let { conflict -> SaveConflictDialog(conflict, state.project.id,
-        onOverwrite = vm::confirmOverwrite, onSaveAs = vm::saveAs, onCancel = vm::dismissSaveConflict) }
+        onOverwrite = vm::confirmOverwrite, onSaveAs = vm::saveAs, onCancel = vm::dismissSavePrompt) }
+    state.rename?.let { RenameProjectDialog(it, !state.processing, vm::editRename, vm::confirmRename, vm::cancelRename) }
+    state.deletion?.let { DeleteProjectDialog(it.target, isActive = it.target.id == state.project.id,
+        busy = state.busy, error = it.error, onConfirm = vm::confirmDelete, onCancel = vm::cancelDelete) }
     if (showProjects) {
         val pickerList = rememberLazyListState()
-        val rename = state.rename
-        if (rename != null) RenameProjectDialog(rename, enabled, vm::editRename, vm::confirmRename, vm::cancelRename)
-        else OpenProjectDialog(state.savedProjects, loading = state.busy, enabled = enabled, listState = pickerList,
+        if (state.rename == null && state.deletion == null) OpenProjectDialog(state.savedProjects, loading = state.busy, enabled = enabled, listState = pickerList, notice = state.libraryNotice,
             onOpen = { id -> showProjects = false; pendingOpenId = id; request("open") },
-            onRename = vm::beginRename, onDismiss = { showProjects = false })
+            onRename = vm::beginRename, onDelete = vm::beginDelete, onDismiss = { showProjects = false })
     }
     pendingAction?.let { action -> AlertDialog(
         onDismissRequest = { pendingAction = null; pendingOpenId = null }, title = { Text("Unsaved edits") },
