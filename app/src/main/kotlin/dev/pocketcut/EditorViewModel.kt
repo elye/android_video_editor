@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.update
 data class MusicPickerTarget(val snapshot: Project, val replaceId: String?, val pickingFile: Boolean = false)
 
 data class SavedProjectRename(val target: SavedProject, val name: String = target.name, val error: String? = null,
-    val fromSave: Boolean = false)
+    val expected: Project? = null)
 data class PendingProjectDeletion(val target: SavedProject, val token: ProjectDeleteToken? = null, val error: String? = null)
 
 data class EditorState(
@@ -42,13 +42,15 @@ data class EditorState(
     val exportedUri: Uri? = null,
     val message: String? = null,
     val savedProjects: List<SavedProject> = emptyList(),
+    val libraryBusy: Boolean = false,
     val libraryNotice: String? = null,
     val rename: SavedProjectRename? = null,
 ) {
     val selected: VideoClip? get() = project.clips.find { it.id == selectedId }
     val selectedMusic: MusicTrack? get() = project.musicTracks.find { it.id == selectedMusicId }
     val processing: Boolean get() = busy || exporting || captioning
-    val locked: Boolean get() = processing || saveConflict != null || saveOptions != null || rename != null || deletion != null
+    val locked: Boolean get() = processing || saveConflict != null || saveOptions != null ||
+        rename?.target?.id == project.id || deletion?.target?.id == project.id
 }
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,6 +114,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { message(e.message ?: "Operation failed") }
             finally { mutableState.update { it.copy(busy = false) } }
+        }
+    }
+
+    /** Project-library I/O stays in the picker instead of refreshing or disabling the editor behind it. */
+    private fun withLibraryBusy(block: suspend () -> Unit) {
+        if (state.value.processing || state.value.libraryBusy) return
+        mutableState.update { it.copy(libraryBusy = true) }
+        viewModelScope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message(e.message ?: "Project library operation failed") }
+            finally { mutableState.update { it.copy(libraryBusy = false) } }
         }
     }
 
@@ -215,7 +229,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun renameFromSave() {
         val options = state.value.saveOptions ?: return
-        mutableState.update { it.copy(saveOptions = null, rename = SavedProjectRename(options.row, it.nameDraft, fromSave = true)) }
+        mutableState.update { it.copy(saveOptions = null, rename = SavedProjectRename(options.row, it.nameDraft, expected = options.project)) }
     }
     fun confirmOverwrite() {
         val conflict = state.value.saveConflict ?: return
@@ -250,18 +264,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun beginRename(target: SavedProject) {
         if (!state.value.locked && target in state.value.savedProjects) {
-            mutableState.update { it.copy(rename = SavedProjectRename(target)) }
+            mutableState.update { it.copy(rename = SavedProjectRename(target, expected = savedSnapshot?.takeIf { saved -> saved.id == target.id })) }
         }
     }
     fun editRename(name: String) {
         if (!state.value.processing && name.length <= 100) mutableState.update { it.copy(rename = it.rename?.copy(name = name, error = null)) }
     }
-    fun cancelRename() { if (!state.value.busy) mutableState.update { it.copy(rename = null) } }
+    fun cancelRename() { if (!state.value.libraryBusy) mutableState.update { it.copy(rename = null) } }
 
-    fun confirmRename() = withBusy(fromDialog = true) {
-        val draft = state.value.rename ?: return@withBusy
-        val row = try { repository.rename(draft.target, draft.name) }
-        catch (e: CancellationException) { throw e }
+    fun confirmRename() = withLibraryBusy {
+        val draft = state.value.rename ?: return@withLibraryBusy
+        val active = draft.target.id == history.current.id
+        val row = try {
+            if (active) {
+                val expected = draft.expected ?: savedSnapshot
+                checkNotNull(expected) { "This project has no saved version to rename. Refresh the project list." }
+                val saved = repository.renameAndSave(history.current, expected, draft.target, draft.name)
+                finishSave(saved.project)
+                saved.row
+            } else repository.rename(draft.target, draft.name)
+        } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             mutableState.update { it.copy(rename = draft.copy(error = e.message ?: "Could not rename this project")) }
             // A stale row may have changed since the picker opened. Cancel should return to a fresh list.
@@ -269,16 +291,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val listing = repository.list()
                 mutableState.update { it.copy(savedProjects = listing.projects) }
             }
-            return@withBusy
-        }
-        val baseline = savedSnapshot
-        if (baseline != null && row.id == baseline.id && row.id == history.current.id) {
-            val oldName = baseline.name
-            val editorDraft = state.value.nameDraft
-            history.renameSavedTitle(row.id, oldName, row.name)
-            if (draft.fromSave && history.current.name != row.name) history.apply(history.current.copy(name = row.name))
-            savedSnapshot = baseline.copy(name = row.name)
-            refresh(nameDraft = if (draft.fromSave || editorDraft == oldName) row.name else editorDraft)
+            return@withLibraryBusy
         }
         mutableState.update { s -> s.copy(rename = null, savedProjects = s.savedProjects.map {
             if (it.id == row.id) row else it
@@ -287,7 +300,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun beginDelete(target: SavedProject) {
         if (target !in state.value.savedProjects) return
-        withBusy {
+        withLibraryBusy {
             mutableState.update { it.copy(deletion = PendingProjectDeletion(target)) }
             try {
                 val token = repository.prepareDelete(target)
@@ -296,13 +309,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             catch (e: Exception) { showDeleteError(target, e) }
         }
     }
-    fun cancelDelete() { if (!state.value.busy) mutableState.update { it.copy(deletion = null) } }
+    fun cancelDelete() { if (!state.value.libraryBusy) mutableState.update { it.copy(deletion = null) } }
     fun confirmDelete() {
         val token = state.value.deletion?.token ?: return
-        withBusy(fromDialog = true) {
+        withLibraryBusy {
             try { repository.delete(token) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { showDeleteError(token.target, e); return@withBusy }
+            catch (e: Exception) { showDeleteError(token.target, e); return@withLibraryBusy }
             if (history.current.id == token.target.id) {
                 savedSnapshot = null
                 refresh() // No file write and no edit or undo history is lost.
@@ -318,7 +331,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         mutableState.update { it.copy(savedProjects = listing.projects) }
     }
 
-    fun listProjects() = withBusy {
+    fun listProjects() = withLibraryBusy {
         mutableState.update { it.copy(libraryNotice = null) }
         val listing = repository.list()
         mutableState.update { it.copy(savedProjects = listing.projects) }

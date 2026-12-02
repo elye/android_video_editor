@@ -113,7 +113,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             } },
             actions = {
                 TextButton(onClick = { request("new") }, enabled = enabled) { Text("New") }
-                TextButton(onClick = { vm.listProjects(); showProjects = true }, enabled = enabled) { Text("Open") }
+                TextButton(onClick = { vm.listProjects(); showProjects = true }, enabled = enabled && !state.libraryBusy) { Text("Open") }
             },
         ) },
         bottomBar = {
@@ -274,12 +274,12 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         onRename = vm::renameFromSave, onSaveAs = vm::saveAs, onCancel = vm::dismissSavePrompt) }
     state.saveConflict?.let { conflict -> SaveConflictDialog(conflict, state.project.id,
         onOverwrite = vm::confirmOverwrite, onSaveAs = vm::saveAs, onCancel = vm::dismissSavePrompt) }
-    state.rename?.let { RenameProjectDialog(it, !state.processing, vm::editRename, vm::confirmRename, vm::cancelRename) }
+    state.rename?.let { RenameProjectDialog(it, !state.processing && !state.libraryBusy, vm::editRename, vm::confirmRename, vm::cancelRename) }
     state.deletion?.let { DeleteProjectDialog(it.target, isActive = it.target.id == state.project.id,
-        busy = state.busy, error = it.error, onConfirm = vm::confirmDelete, onCancel = vm::cancelDelete) }
+        busy = state.busy || state.libraryBusy, error = it.error, onConfirm = vm::confirmDelete, onCancel = vm::cancelDelete) }
     if (showProjects) {
         val pickerList = rememberLazyListState()
-        if (state.rename == null && state.deletion == null) OpenProjectDialog(state.savedProjects, loading = state.busy, enabled = enabled, listState = pickerList, notice = state.libraryNotice,
+        if (state.rename == null && state.deletion == null) OpenProjectDialog(state.savedProjects, loading = state.libraryBusy, enabled = enabled && !state.libraryBusy, listState = pickerList, notice = state.libraryNotice,
             onOpen = { id -> showProjects = false; pendingOpenId = id; request("open") },
             onRename = vm::beginRename, onDelete = vm::beginDelete, onDismiss = { showProjects = false })
     }

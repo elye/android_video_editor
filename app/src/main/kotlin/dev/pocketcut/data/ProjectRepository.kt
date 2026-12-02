@@ -27,6 +27,7 @@ import kotlinx.serialization.json.jsonObject
 
 data class SavedProject(val id: String, val name: String, val clips: Int, val modifiedAt: Long)
 data class ProjectListing(val projects: List<SavedProject>, val unreadableCount: Int)
+data class SavedProjectWrite(val project: Project, val row: SavedProject)
 
 /** A confirmation for one specific file revision, not a path supplied by a caller. */
 class ProjectDeleteToken internal constructor(
@@ -121,6 +122,28 @@ class ProjectRepository(context: Context) {
             edits.copy(name = options.project.name).also(::write)
         }
     }
+
+    /** Atomically rename the active save and persist its latest editor snapshot. */
+    suspend fun renameAndSave(edits: Project, expected: Project, target: SavedProject, requestedName: String): SavedProjectWrite =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                check(edits.id == target.id && expected.id == target.id && directoryExists()) {
+                    "This saved project changed. Reopen Rename and try again."
+                }
+                val base = file(target.id)
+                check(!hasSidecar(base) && entry(base) != null && read(base) == expected && expected.row(base) == target) {
+                    "This saved project changed. Reopen Rename and try again."
+                }
+                val requested = checkedName(requestedName)
+                val occupied = listLocked(excludingId = target.id).projects
+                    .mapTo(sortedSetOf(String.CASE_INSENSITIVE_ORDER)) { it.name.trim() }
+                val name = requested.ifEmpty { availableName(DEFAULT_PROJECT_NAME, occupied) }
+                require(name !in occupied) { "A saved project already uses “$name”. Choose a different name." }
+                val saved = edits.copy(id = target.id, name = name)
+                write(saved)
+                SavedProjectWrite(saved, saved.row(base))
+            }
+        }
 
     suspend fun rename(target: SavedProject, requestedName: String): SavedProject = withContext(Dispatchers.IO) {
         mutex.withLock {

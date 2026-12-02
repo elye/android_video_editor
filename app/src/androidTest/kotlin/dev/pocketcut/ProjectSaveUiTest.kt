@@ -135,7 +135,7 @@ class ProjectSaveUiTest {
         assertFieldValue("project-name", typedName)
     }
 
-    @Test fun renameFromSaveUsesTypedTitleAndLeavesCurrentEditsUnsaved() {
+    @Test fun renameFromSavePersistsTheLatestContentAndTypedTitle() {
         val original = saveOriginal()
         val before = file(original.id).readBytes()
         val files = projectFiles()
@@ -152,10 +152,12 @@ class ProjectSaveUiTest {
         assertArrayEquals(before, file(original.id).readBytes())
         ui.onNodeWithTag("rename-project-confirm").assertIsEnabled().performClick()
         awaitGone("rename-project-name")
-        assertEquals(original.copy(name = typedName), load(original.id))
+        val saved = draft.copy(name = typedName)
+        assertEquals(original.id, saved.id)
+        assertEquals(saved, load(original.id))
         assertEquals(files, projectFiles())
-        assertEquals(draft, vm.state.value.project)
-        assertTrue(vm.state.value.dirty)
+        assertEquals(saved, vm.state.value.project)
+        assertFalse(vm.state.value.dirty)
         assertFieldValue("project-name", typedName)
     }
 

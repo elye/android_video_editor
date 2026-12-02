@@ -46,9 +46,12 @@ class ProjectRenameUiTest {
         val takenBytes = file(taken).readBytes()
         val ids = savedIds()
         val active = vm.state.value.project
+        val activity = ui.activity
         val newName = unique("Changed")
 
         openPicker()
+        assertFalse("Opening the library must not mark the editor busy", vm.state.value.busy)
+        assertSame(active, vm.state.value.project)
         beginRename(target)
         assertEquals(active, vm.state.value.project) // Tapping Rename must not also tap Open.
         renameField().performTextReplacement(newName)
@@ -57,15 +60,17 @@ class ProjectRenameUiTest {
         row(target).assertTextContains(target.name)
         assertArrayEquals(targetBytes, file(target).readBytes())
         assertArrayEquals(takenBytes, file(taken).readBytes())
-        assertEquals(active, vm.state.value.project)
+        assertSame(active, vm.state.value.project)
+        assertFalse(vm.state.value.busy)
         assertFalse(vm.state.value.dirty)
+        assertSame(activity, ui.activity)
         assertEquals(ids, savedIds())
 
         beginRename(target)
         renameField().performTextReplacement("  ${taken.name.uppercase()}  ")
         // Both immediate validation and a collision detected on submit must leave the dialog editable.
         submitIfEnabled()
-        ui.waitUntil(5_000) { !vm.state.value.busy && hasTag("rename-project-error") }
+        ui.waitUntil(5_000) { !vm.state.value.libraryBusy && hasTag("rename-project-error") }
         ui.onNodeWithTag("rename-project-error").assertIsDisplayed()
         renameField().assertIsEnabled()
         assertArrayEquals(targetBytes, file(target).readBytes())
@@ -80,11 +85,13 @@ class ProjectRenameUiTest {
         assertEquals(target.copy(name = newName), load(target))
         assertArrayEquals(takenBytes, file(taken).readBytes())
         assertEquals(ids, savedIds()) // No new file or missing original, regardless of earlier user saves.
-        assertEquals(active, vm.state.value.project)
+        assertSame("Renaming a different project must not refresh the editor model", active, vm.state.value.project)
+        assertFalse(vm.state.value.busy)
         assertFalse(vm.state.value.dirty)
+        assertSame(activity, ui.activity)
     }
 
-    @Test fun renamingActiveProjectChangesSavedNameButDoesNotSaveEditsOrSwitchProjects() {
+    @Test fun renamingActiveProjectSavesLatestEditsWithoutSwitchingProjects() {
         val saved = fixture(unique("Active"), OutputSettings(Canvas.PORTRAIT, 1080))
         val other = fixture(unique("Other"))
         val otherBytes = file(other).readBytes()
@@ -96,7 +103,7 @@ class ProjectRenameUiTest {
         assertEquals(draft, vm.state.value.project)
         assertTrue(vm.state.value.dirty)
 
-        openPicker() // Browsing, including Rename, does not ask to discard the draft.
+        openPicker() // Browsing does not ask to discard the draft.
         ui.onNodeWithText("Keep editing").assertDoesNotExist()
         beginRename(saved)
         val newName = unique("Renamed active")
@@ -104,26 +111,30 @@ class ProjectRenameUiTest {
         confirm().assertIsEnabled().performClick()
         awaitPicker()
         row(saved).assertTextContains(newName)
-        val renamedDraft = draft.copy(name = newName)
-        assertEquals(renamedDraft, vm.state.value.project)
-        assertTrue(vm.state.value.dirty)
-        assertEquals(saved.copy(name = newName), load(saved)) // The square canvas is still unsaved.
+        val renamedSaved = draft.copy(name = newName)
+        assertEquals(renamedSaved, vm.state.value.project)
+        assertFalse(vm.state.value.dirty)
+        assertEquals(renamedSaved, load(saved))
         assertEquals(ids, savedIds())
         ui.onNodeWithText("Close").performClick()
         ui.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("project-name"))
         assertEquals(newName, fieldValue("project-name"))
 
+        ui.runOnIdle { vm.change { it.copy(output = it.output.copy(shortEdge = 720)) } }
+        val newerDraft = renamedSaved.copy(output = renamedSaved.output.copy(shortEdge = 720))
+        assertEquals(newerDraft, vm.state.value.project)
+        assertTrue(vm.state.value.dirty)
         openPicker()
         ui.onNodeWithText("Keep editing").assertDoesNotExist()
         row(other).assertHasClickAction().performClick()
         ui.onNodeWithText("Unsaved edits").assertIsDisplayed()
-        assertEquals(renamedDraft, vm.state.value.project)
+        assertEquals(newerDraft, vm.state.value.project)
         ui.onNodeWithText("Keep editing").assertIsDisplayed().performClick()
         ui.onNodeWithText("Keep editing").assertDoesNotExist()
         ui.waitUntil(5_000) { !vm.state.value.busy }
-        assertEquals(renamedDraft, vm.state.value.project)
+        assertEquals(newerDraft, vm.state.value.project)
         assertTrue(vm.state.value.dirty)
-        assertEquals(saved.copy(name = newName), load(saved))
+        assertEquals(renamedSaved, load(saved))
         assertArrayEquals(otherBytes, file(other).readBytes())
     }
 

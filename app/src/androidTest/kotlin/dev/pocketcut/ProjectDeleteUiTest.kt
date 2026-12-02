@@ -2,6 +2,7 @@ package dev.pocketcut
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pocketcut.core.Canvas
@@ -49,10 +50,16 @@ class ProjectDeleteUiTest {
         val targetBytes = file(target.id).readBytes()
         val neighborBytes = file(neighbor.id).readBytes()
         val before = files()
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[EditorViewModel::class.java] }
+        val editorBefore = vm.state.value.project
         val draftName = unique("Unrelated draft")
         editorNode(hasTestTag("project-name")).performTextReplacement(draftName)
+        val editedProject = vm.state.value.project
 
         openPicker()
+        assertFalse("Opening the library must not mark the editor busy", vm.state.value.busy)
+        assertSame(editedProject, vm.state.value.project)
+        assertNotSame(editorBefore, editedProject)
         beginDelete(target)
         ui.onNodeWithTag("delete-project-cancel").performClick()
         awaitTag("saved-project-list")
@@ -71,6 +78,9 @@ class ProjectDeleteUiTest {
         awaitTag("saved-project-list")
         assertEquals(before - file(target.id).name, files())
         assertArrayEquals(neighborBytes, file(neighbor.id).readBytes())
+        assertSame("Deleting a different project must not refresh the editor model", editedProject, vm.state.value.project)
+        assertTrue(vm.state.value.dirty)
+        assertFalse(vm.state.value.busy)
         scrollTo(neighbor)
         ui.onNodeWithTag("saved-project-${neighbor.id}").assertTextContains(name)
         ui.onNodeWithTag("saved-project-${target.id}").assertDoesNotExist()

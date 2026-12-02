@@ -85,6 +85,26 @@ class ProjectStorageActionsTest {
         assertEquals(updated, repo.load(p.id)); assertEquals(other, repo.load(other.id))
     }
 
+    @Test fun renameAndSavePersistsLatestContentAndRejectsStaleOrConflictingTargets() = runBlocking {
+        val original = Project(name = "Before")
+        val collision = Project(name = "Taken")
+        repo.save(original); repo.save(collision)
+        val target = row(original)
+        val expected = repo.load(original.id)
+        val edits = expected.selectCanvas(Canvas.SQUARE).copy(name = "Untrusted draft title")
+        val renamed = repo.renameAndSave(edits, expected, target, "After")
+        assertEquals(edits.copy(id = original.id, name = "After"), renamed.project)
+        assertEquals(renamed.project, repo.load(original.id))
+        assertEquals("After", renamed.row.name)
+        assertEquals(original.id, renamed.row.id)
+        assertTrue(renamed.row.modifiedAt >= target.modifiedAt)
+        rejected("obsolete rename-and-save source") { repo.renameAndSave(edits, original, target, "Stale") }
+        rejected("name collision") { repo.renameAndSave(edits, expected, target, collision.name) }
+        assertEquals(renamed.project, repo.load(original.id))
+        assertEquals(collision, repo.load(collision.id))
+        assertEquals(setOf(original.id, collision.id), repo.list().projects.map { it.id }.toSet())
+    }
+
     @Test fun concurrentFirstEditorSavesOfOneIdCannotCreateTwoFiles() = runBlocking {
         val p = Project(name = "First")
         val gate = CompletableDeferred<Unit>()
