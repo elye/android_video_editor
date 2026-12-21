@@ -13,7 +13,7 @@ class MusicMigrationTest {
             val text = project(",\"music\":$legacyMusic")
             val migrated = ProjectCodec.decode(text)
             val track = migrated.musicTracks.single()
-            assertEquals(5, migrated.schemaVersion)
+            assertEquals(PROJECT_VERSION, migrated.schemaVersion)
             assertTrue(track.id.isNotBlank()); assertEquals(track.id, ProjectCodec.decode(text).musicTracks.single().id)
             assertEquals(0L, track.crossfadeToNextMs); assertEquals(0.6f, track.volume)
             assertEquals("content://music/legacy", track.uri); assertNull(track.sourceDurationMs)
@@ -57,7 +57,7 @@ class MusicMigrationTest {
             """{"schemaVersion":4,"music":{"uri":"content://music/1","name":"S","unknown":true}}""",
             """{"schemaVersion":4,"music":null,"unexpected":true}""",
             """{"schemaVersion":"4","music":null}""",
-            """{"schemaVersion":6,"musicTracks":[]}""",
+            """{"schemaVersion":7,"musicTracks":[]}""",
         )
         malformed.forEach { text -> assertFailsWith<IllegalArgumentException>(text) { ProjectCodec.decode(text) } }
     }

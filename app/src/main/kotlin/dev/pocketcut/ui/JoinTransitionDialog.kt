@@ -45,8 +45,13 @@ internal fun JoinTransitionDialog(index: Int, from: VideoClip, to: VideoClip, on
                     Slider(value = durationMs / 1_000f, valueRange = 0.1f..3f, steps = 28,
                         onValueChange = { durationMs = (it * 1_000).roundToLong().coerceIn(100, 3_000) },
                         modifier = Modifier.semantics { contentDescription = "Transition duration in seconds" })
-                    val effective = minOf(durationMs.toDouble(), from.outputDurationExactMs, to.outputDurationExactMs)
+                    val effective = if (kind == TransitionKind.CROSS_DISSOLVE)
+                        minOf(durationMs.toDouble(), from.outputDurationExactMs / 2, to.outputDurationExactMs / 2)
+                    else minOf(durationMs.toDouble(), from.outputDurationExactMs, to.outputDurationExactMs)
                     if (effective < durationMs) Text("Shortened to ${TimeInput.seconds(effective.roundToLong())} s to fit these clips.")
+                    Text(if (kind == TransitionKind.CROSS_DISSOLVE)
+                        "Both clips play together for ${TimeInput.seconds(effective.roundToLong())} s. The film becomes shorter by this overlap."
+                    else "Fades through a solid colour. Film length stays the same.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

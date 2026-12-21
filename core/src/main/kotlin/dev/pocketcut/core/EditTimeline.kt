@@ -67,8 +67,8 @@ class SegmentEditor(private val project: Project, id: String?, positionMs: Long,
         val clock = FilmClock(next.clips)
         val start = selected?.let { clock.startMs(it.id) } ?: 0L
         val seek = if (action == SegmentAction.TRIM_END) {
-            val after = next.clips.getOrNull(index + 1)?.let { clock.startMs(it.id) } ?: next.durationMs
-            (after - 1).coerceAtLeast(start)
+            val end = FilmLayout(next.clips).entries[index].endMs
+            (kotlin.math.ceil(end).toLong() - 1).coerceAtLeast(start)
         } else start
         return SegmentResult(next, selected?.id, seek)
     }

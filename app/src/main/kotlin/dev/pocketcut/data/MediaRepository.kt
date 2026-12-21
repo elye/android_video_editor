@@ -7,6 +7,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.net.toUri
 import dev.pocketcut.core.Canvas
+import dev.pocketcut.core.DEFAULT_PHOTO_DURATION_MS
+import dev.pocketcut.core.MediaKind
+import dev.pocketcut.media.ImageSource
 import dev.pocketcut.core.MusicTrack
 import dev.pocketcut.core.Project
 import dev.pocketcut.core.VideoClip
@@ -44,6 +47,22 @@ class MediaRepository(private val context: Context) {
                 number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT), number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION))
             ImportedVideo(VideoClip(uri = uri.toString(), name = displayName(uri), sourceDurationMs = duration), canvas)
         } finally { metadata.release() }
+    }
+
+    internal suspend fun visual(uri: Uri): ImportedVideo = withContext(Dispatchers.IO) {
+        persist(uri)
+        val images = ImageSource(context)
+        val mimeType = resolver.getType(uri)
+        if (mimeType?.startsWith("image/") == true ||
+            (mimeType?.startsWith("video/") != true && images.mimeType(uri)?.startsWith("image/") == true)) {
+            val info = try { images.inspect(uri) }
+            catch (e: android.graphics.ImageDecoder.DecodeException) {
+                throw IllegalArgumentException("Cannot decode this photo. Choose an intact JPEG, PNG or WebP image.", e)
+            }
+            ImportedVideo(VideoClip(uri = uri.toString(), name = displayName(uri),
+                sourceDurationMs = DEFAULT_PHOTO_DURATION_MS, mediaKind = MediaKind.IMAGE),
+                Canvas.fromVideo(info.width, info.height, 0))
+        } else video(uri)
     }
 
     suspend fun music(uri: Uri): MusicTrack = withContext(Dispatchers.IO) {

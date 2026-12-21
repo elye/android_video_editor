@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.pocketcut.EditorViewModel
 import dev.pocketcut.core.*
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,6 +48,8 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     var inspectorTab by rememberSaveable { mutableIntStateOf(0) }
     var editingJoin by rememberSaveable(state.project.id) { mutableStateOf<Pair<String, String>?>(null) }
     val editorList = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var showAddMedia by rememberSaveable { mutableStateOf(false) }
     var seekRequest by remember(state.project.id) { mutableStateOf<Long?>(null) }
     var expanded by rememberSaveable(state.project.id) { mutableStateOf(false) }
     val music = state.selectedMusic
@@ -55,6 +58,11 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
     }
     var editingMusic by rememberSaveable(state.project.id) { mutableStateOf(false) }
     var auditioning by remember(state.project.id, music?.id, music?.uri) { mutableStateOf(false) }
+    fun revealTool(tab: Int) {
+        inspectorTab = tab
+        auditioning = false
+        scope.launch { editorList.animateScrollToItem(1) }
+    }
     LaunchedEffect(state.exporting, state.captioning) { if (state.exporting || state.captioning) auditioning = false }
     val musicPickerTarget = state.musicPicker
     fun openMusicLibrary(replaceId: String?) { auditioning = false; vm.openMusicPicker(replaceId) }
@@ -107,20 +115,30 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
         snackbarHost = { if (!immersive) SnackbarHost(snackbar) },
         contentWindowInsets = if (immersive) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = { if (!immersive) TopAppBar(
-            title = { Column {
-                Text("PocketCut", fontWeight = FontWeight.Bold)
-                Text("ON-DEVICE VIDEO STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            } },
+            title = { Text("PocketCut", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1) },
             actions = {
                 TextButton(onClick = { request("new") }, enabled = enabled) { Text("New") }
                 TextButton(onClick = { vm.listProjects(); showProjects = true }, enabled = enabled && !state.libraryBusy) { Text("Open") }
+                FilledTonalButton(onClick = vm::export, enabled = enabled && state.project.clips.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Export MP4") }
             },
         ) },
         bottomBar = {
             if (!immersive) Surface(tonalElevation = 4.dp) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = { videoPicker.launch(arrayOf("video/*")) }, enabled = enabled, modifier = Modifier.weight(1f)) { Text("+ Add videos") }
-                    Button(onClick = vm::export, enabled = enabled && state.project.clips.isNotEmpty(), modifier = Modifier.weight(1f)) { Text("Export MP4") }
+                Row(Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = { showAddMedia = true }, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("add-media")) { Text("+ Media", style = MaterialTheme.typography.labelMedium) }
+                    FilledTonalButton(onClick = { openMusicLibrary(null) }, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("quick-music")) { Text("Music", style = MaterialTheme.typography.labelMedium) }
+                    FilledTonalButton(onClick = { revealTool(6) }, enabled = enabled && state.selected != null, contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1f).testTag("quick-motion")) { Text("Animate", style = MaterialTheme.typography.labelMedium) }
+                    FilledTonalButton(onClick = {
+                        val selectedIndex = state.project.clips.indexOfFirst { it.id == state.selectedId }.coerceAtLeast(0)
+                        val index = selectedIndex.coerceAtMost(state.project.clips.lastIndex - 1)
+                        editingJoin = state.project.clips[index].id to state.project.clips[index + 1].id
+                    }, enabled = enabled && state.project.clips.size > 1, contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.weight(1.3f).testTag("quick-transition")) { Text("Transitions", style = MaterialTheme.typography.labelMedium) }
                 }
             }
         },
@@ -193,10 +211,12 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
             } else {
                 if (state.project.clips.isEmpty()) {
                     item {
-                        Section("Your next film starts here") {
-                            Text("Bring your own footage. Cut, arrange and shape it into something worth watching.", style = MaterialTheme.typography.bodyLarge)
-                            Text("Local files. No account. No cloud processing.", color = MaterialTheme.colorScheme.primary)
-                            Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, enabled = enabled) { Text("Choose videos") }
+                        Section("Turn moments into a film") {
+                            Text("Photos. Video. Music. One timeline.", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("Add your favourite moments, bring pictures to life with motion, then connect them with a transition.", style = MaterialTheme.typography.bodyLarge)
+                            Button(onClick = { showAddMedia = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Add photos & videos") }
+                            Text("01  Add media    ·    02  Animate    ·    03  Add music", style = MaterialTheme.typography.labelMedium)
+                            Text("On your device. No account. No uploads.", color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -212,7 +232,7 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                         ChoiceRow(Canvas.entries, state.project.output.canvas, enabled, { when (it) {
                             Canvas.LANDSCAPE -> "16:9"; Canvas.PORTRAIT -> "9:16"; Canvas.SQUARE -> "1:1"
                         } }) { canvas -> vm.change { it.selectCanvas(canvas) } }
-                        if (state.project.matchFirstVideo) Text("The first video sets the canvas unless you choose one here.", style = MaterialTheme.typography.bodySmall)
+                        if (state.project.matchFirstVideo) Text("The first photo or video sets the canvas unless you choose one here.", style = MaterialTheme.typography.bodySmall)
                         ChoiceRow(listOf(720, 1080), state.project.output.shortEdge, enabled, { "${it}p" }) { size ->
                             vm.change { it.copy(output = it.output.copy(shortEdge = size)) }
                         }
@@ -241,10 +261,25 @@ fun EditorScreen(vm: EditorViewModel = viewModel()) {
                     }
                 }
             }
-            item { Text("PocketCut 0.6 · Timeline editing, clip motion, offline English subtitles and audio crossfades. Review generated captions before sharing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text("Made on your device · Photos, motion, transitions and music. Review your film before exporting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 
+    if (showAddMedia && enabled) {
+        ModalBottomSheet(onDismissRequest = { showAddMedia = false }) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Add to your story", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Select several files at once. Arrange them on the timeline after import.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = { showAddMedia = false; videoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp", "video/*")) },
+                    modifier = Modifier.fillMaxWidth().testTag("pick-mixed-media")) { Text("Photos & videos") }
+                OutlinedButton(onClick = { showAddMedia = false; videoPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp")) },
+                    modifier = Modifier.fillMaxWidth().testTag("pick-photos")) { Text("Photos · JPEG, PNG, WebP") }
+                OutlinedButton(onClick = { showAddMedia = false; videoPicker.launch(arrayOf("video/*")) },
+                    modifier = Modifier.fillMaxWidth()) { Text("Videos") }
+                Text("Photos start at 5 seconds. Change duration and add pan or zoom in clip tools.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
     if (editingMusic && music != null && enabled && musicPickerTarget == null) {
         MusicClipInspector(state.project.musicTracks, music, musicLayout, auditioning, onAudition = { auditioning = it },
             onSelect = vm::selectMusic, onUpdate = vm::updateMusic, onMove = vm::moveMusic,
@@ -307,17 +342,25 @@ private fun EditorWorkspace(padding: PaddingValues, expanded: Boolean, output: O
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClipInspector(project: Project, clip: VideoClip, playhead: Long?, enabled: Boolean, tab: Int, onTab: (Int) -> Unit, vm: EditorViewModel) {
-    Section("Clip tools") {
+    Section(if (clip.mediaKind == MediaKind.IMAGE) "Photo tools" else "Clip tools") {
+        Text(clip.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        Text("${if (clip.mediaKind == MediaKind.IMAGE) "PHOTO" else "VIDEO"} · ${formatTime(clip.outputDurationMs)}", style = MaterialTheme.typography.labelSmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("Cut", "Look", "Text", "Audio", "Transition", "Subtitles", "Motion").forEachIndexed { index, title ->
-                FilterChip(selected = tab == index, onClick = { onTab(index) }, label = { Text(title) })
+            listOf(if (clip.mediaKind == MediaKind.IMAGE) "Duration" else "Cut", "Look", "Text", "Audio", "Transition", "Subtitles", "Motion").forEachIndexed { index, title ->
+                if (clip.mediaKind != MediaKind.IMAGE || index !in listOf(3, 5)) {
+                    FilterChip(selected = tab == index, onClick = { onTab(index) }, enabled = enabled, label = { Text(title) })
+                }
             }
         }
-        when (tab) {
+        when (if (clip.mediaKind == MediaKind.IMAGE && tab in listOf(3, 5)) 0 else tab) {
             0 -> {
-                CutControls(clip, playhead, enabled, vm)
-                Text("Speed", style = MaterialTheme.typography.labelLarge)
-                ChoiceRow(listOf(0.5f, 1f, 1.5f, 2f), clip.speed, enabled, { "${it}x" }) { speed -> vm.updateClip { it.copy(speed = speed) } }
+                if (clip.mediaKind == MediaKind.IMAGE) {
+                    PhotoDurationControls(clip, enabled, vm)
+                } else {
+                    CutControls(clip, playhead, enabled, vm)
+                    Text("Speed", style = MaterialTheme.typography.labelLarge)
+                    ChoiceRow(listOf(0.5f, 1f, 1.5f, 2f), clip.speed, enabled, { "${it}x" }) { speed -> vm.updateClip { it.copy(speed = speed) } }
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { vm.change { Timeline.move(it, clip.id, -1) } }, enabled = enabled) { Text("Move left") }
                     OutlinedButton(onClick = { vm.change { Timeline.move(it, clip.id, 1) } }, enabled = enabled) { Text("Move right") }

@@ -1,5 +1,17 @@
 # Validation record
 
+## v0.7.0 photos and visual transitions
+
+- `bash scripts/check.sh --offline` passed after the rendered-preview fallback: 124 core and 39 app JVM tests, 5 Python packaging tests, app/test APK builds, and lint (0 errors, 6 warnings). The debug APK identifies as 0.7.0, code 13; project schema is 6.
+- On a disposable API 35 arm64 emulator at 720×1280, density 320 (360 dp), photo import tests and both media-first UI tests passed. The UI test exercises photo duration, motion, invalid duration rejection, undo, dissolve selection and the music shortcut. No personal device was modified.
+- All three photo rendering tests passed after normalizing Media3 image duration to the trimmed virtual source span. Real preview and decoded MP4 checks cover a photo-only film, a photo followed by video, and split-photo pieces, with motion, music and finite expected duration. Source bytes remain unchanged; test cleanup targets only fixtures created by each test.
+- Decoded cross-dissolve export verified two live moving inputs and opposing source-audio ramps. Source-tone expectations account for the pinned Media3 speed processor's pitch scaling. Direct live multi-input preview stalled in both ImageReader and actual PlayerView at a secondary gap-to-video boundary; a gap-free two-input control completed. The approved fallback renders the same composition to a temporary private MP4, then plays it with ExoPlayer.
+- Eight focused fallback/device tests passed, covering moving pixels, seek/end, photo/music, viewport/player identity, invalidation, retry, cancellation for export, serial playback, and empty operation cache after cleanup. This verifies an accurate rendered preview, **not live multi-video CompositionPlayer support**. Reopening a dissolve preview rerenders it; full-resolution encoding costs local time and storage.
+- Regression checks found that forcing the multi-input graph on serial films stalled cross-clip seeks. Serial CompositionPlayer now keeps its default single-input graph; the rendered dissolve path remains separate. All 14 targeted viewport, live-timeline and rendered-preview tests then passed. Viewport pixel checks hide the paused controller before sampling so its dimming layer is not mistaken for black letterboxing.
+- Final full instrumentation run: **94/94 tests passed** on the disposable API 35 emulator at 360 dp width. The fullscreen test helper explicitly shows controls and suspends auto-hide while selecting orientation, eliminating a control-visibility race without weakening pixel assertions. Final repository checks also passed; debug APK signature and 16 KB alignment checks passed. The refreshed empty editor was visually inspected with all four bottom actions visible and readable system icons.
+- Evidence is under `app/build/reports/photos-api35/` (`final-check.txt`, `final-device-tests.txt`, `editor-final.png`, and focused rendering/seek logs). All device checks used the disposable emulator, not physical hardware; device-specific codec support, thermal behavior and perceptual quality remain unverified.
+
+
 ## v0.6.0: music dropdown, audio clips and crossfades
 
 - `bash scripts/check.sh --offline` passed: 113 core and 34 app JVM tests, 5 Python packaging tests, app/test APK builds, and lint (0 errors, 15 warnings). The debug APK identifies as 0.6.0, code 12, and passed signature and alignment checks. Schema tests cover versions 1–4 with and without a song, stable migrated IDs, independent duplicate-source edits, strict invalid data, and schema 5 round trips.

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.descendants
 import androidx.lifecycle.ViewModelProvider
@@ -81,8 +82,20 @@ class FilmViewportUiTest {
     }
 
     private fun orientation(label: String) {
-        ui.onNodeWithText("Orientation").performClick()
-        ui.onNodeWithText(label).performClick()
+        val view = ui.runOnUiThread { viewport() }
+        val timeout = ui.runOnUiThread {
+            view.controllerShowTimeoutMs.also {
+                // Keep controls visible while Compose creates the orientation menu, even under load.
+                view.controllerShowTimeoutMs = 0
+                view.showController()
+            }
+        }
+        try {
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Orientation").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText("Orientation").assertIsDisplayed().performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithText(label).assertIsDisplayed().performClick()
+        } finally { ui.runOnUiThread { view.controllerShowTimeoutMs = timeout } }
     }
 
     @Test fun nativePortraitFillsPortraitScreen() = checkPortrait("portrait")
@@ -274,12 +287,23 @@ class FilmViewportUiTest {
             awaitPlayback("playing cropped video", film) { film.isPlaying && film.currentPosition > 250 }
             edges(true)
             ui.runOnIdle { film.pause(); film.seekTo(12_300) }
-            ui.waitUntil(5_000) {
-                val b = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-                try { Color.blue(b.getPixel(b.width / 4, b.height / 2)) > 80 && ui.runOnUiThread {
-                    view.requireViewById<View>(androidx.media3.ui.R.id.exo_content_frame).scaleX == 1f
-                } } finally { b.recycle() }
-            }
+            awaitPlayback("seeked landscape frame", film) { film.playbackState == Player.STATE_READY && film.currentPosition == 12_300L }
+            // Pausing shows the native controller's 80% black scrim; sample the picture, not its controls.
+            ui.runOnIdle { view.hideController() }
+            var seekStatus = ""
+            try {
+                ui.waitUntil(5_000) {
+                    val b = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                    try {
+                        val color = b.getPixel(b.width / 4, b.height / 2)
+                        ui.runOnUiThread {
+                            val scale = view.requireViewById<View>(androidx.media3.ui.R.id.exo_content_frame).scaleX
+                            seekStatus = "pixel=${Integer.toHexString(color)}, scale=$scale, position=${film.currentPosition}, state=${film.playbackState}, error=${film.playerError}"
+                            Color.blue(color) > 80 && scale == 1f
+                        }
+                    } finally { b.recycle() }
+                }
+            } catch (e: androidx.compose.ui.test.ComposeTimeoutException) { throw AssertionError(seekStatus, e) }
             ui.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
             ui.onNodeWithTag("editor-list").assertIsDisplayed()
             ui.runOnIdle { assertSame(film, viewport().player); assertEquals(original, vm.state.value.project) }

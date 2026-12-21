@@ -137,18 +137,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val failures = mutableListOf<String>()
             for (uri in uris) {
                 try {
-                    val video = media.video(uri)
+                    val video = media.visual(uri)
                     Project(clips = listOf(video.clip)).validate()
                     imported.add(video)
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { failures.add(e.message ?: "Unsupported video") }
+                catch (e: Exception) { failures.add(e.message ?: "Unsupported video or photo") }
             }
             if (imported.isNotEmpty()) {
                 history.apply(history.current.appendVideos(imported.map { it.clip }, imported.first().canvas))
                 mutableState.update { it.copy(selectedId = imported.first().clip.id) }
                 refresh()
             }
-            message(if (failures.isEmpty()) "Added ${imported.size} video(s)" else "Added ${imported.size}; ${failures.size} failed: ${failures.first()}")
+            message(if (failures.isEmpty()) "Added ${imported.size} clip(s)" else "Added ${imported.size}; ${failures.size} failed: ${failures.first()}")
         }
     }
     fun selectMusic(id: String) {
@@ -373,6 +373,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun generateCaptions() {
         if (state.value.locked) return
         val clip = state.value.selected ?: return
+        if (clip.mediaKind == MediaKind.IMAGE) {
+            message("Photos have no source audio. Add subtitles manually instead.")
+            return
+        }
         mutableState.update { it.copy(captioning = true, captionProgress = null, captionStage = "Checking source audio") }
         captionJob = viewModelScope.launch {
             try {

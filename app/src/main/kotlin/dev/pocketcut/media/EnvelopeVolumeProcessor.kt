@@ -11,15 +11,18 @@ import kotlin.math.roundToInt
 
 /** Frame-based gain preserves channel alignment and continuity across music repeat boundaries. */
 @androidx.annotation.OptIn(UnstableApi::class)
-class EnvelopeVolumeProcessor(
-    private val envelope: MusicGain,
-    private val offsetInBedMs: Long,
-) : BaseAudioProcessor() {
-    private var framesProcessed = 0L
-    private var seekOffsetMs = 0.0
-    init {
+class EnvelopeVolumeProcessor private constructor(private val gainAt: (Double) -> Float) : BaseAudioProcessor() {
+    constructor(envelope: MusicGain, offsetInBedMs: Long) : this({ position -> envelope.at(offsetInBedMs + position) }) {
         require(offsetInBedMs in 0 until envelope.durationMs)
     }
+
+    /** setSpeed's preprocessing means PCM and seek offsets are already in output time. */
+    constructor(entry: dev.pocketcut.core.FilmLayout.Entry, volume: Float) : this({ position ->
+        volume * entry.gainAt(entry.startMs + position)
+    })
+
+    private var framesProcessed = 0L
+    private var seekOffsetMs = 0.0
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount <= 0 || inputAudioFormat.sampleRate <= 0) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
@@ -36,8 +39,8 @@ class EnvelopeVolumeProcessor(
         inputBuffer.order(ByteOrder.nativeOrder())
         val output = replaceOutputBuffer(inputBuffer.remaining()).order(ByteOrder.nativeOrder())
         while (inputBuffer.hasRemaining()) {
-            val position = offsetInBedMs + seekOffsetMs + framesProcessed * 1_000.0 / inputAudioFormat.sampleRate
-            val gain = envelope.at(position)
+            val position = seekOffsetMs + framesProcessed * 1_000.0 / inputAudioFormat.sampleRate
+            val gain = gainAt(position)
             repeat(channels) {
                 output.putShort((inputBuffer.short * gain).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
             }

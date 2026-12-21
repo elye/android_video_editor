@@ -88,14 +88,13 @@ object CaptionBuilder {
 data class PositionedCaption(val startMs: Double, val endMs: Double, val text: String, val style: CaptionStyle)
 
 /** Shared by preview and export. Lookup is stateless and handles backward seeks. */
-class CaptionTimeline(project: Project) {
+class CaptionTimeline(project: Project, clipId: String? = null) {
     val clipStartsMs: List<Double>
     val cues: List<PositionedCaption>
     init {
-        var position = 0.0
-        clipStartsMs = project.clips.map { clip -> position.also { position += clip.outputDurationExactMs } }
+        clipStartsMs = FilmLayout(project.clips).entries.map { it.startMs }
         cues = project.clips.flatMapIndexed { index, clip ->
-            if (!clip.captionsEnabled) emptyList() else clip.captions.mapNotNull { cue ->
+            if (!clip.captionsEnabled || (clipId != null && clip.id != clipId)) emptyList() else clip.captions.mapNotNull { cue ->
                 val start = maxOf(cue.startMs, clip.trimStartMs)
                 val end = minOf(cue.endMs, clip.trimEndMs)
                 if (end <= start) null else PositionedCaption(
@@ -103,14 +102,8 @@ class CaptionTimeline(project: Project) {
                     clipStartsMs[index] + (end - clip.trimStartMs) / clip.speed.toDouble(), cue.text, clip.captionStyle,
                 )
             }
-        }
+        }.sortedBy { it.startMs }
     }
-    fun at(projectPositionMs: Double): PositionedCaption? {
-        var low = 0; var high = cues.lastIndex; var found = -1
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            if (cues[middle].startMs <= projectPositionMs) { found = middle; low = middle + 1 } else high = middle - 1
-        }
-        return cues.getOrNull(found)?.takeIf { projectPositionMs < it.endMs }
-    }
+    fun at(projectPositionMs: Double): PositionedCaption? =
+        cues.lastOrNull { projectPositionMs >= it.startMs && projectPositionMs < it.endMs }
 }

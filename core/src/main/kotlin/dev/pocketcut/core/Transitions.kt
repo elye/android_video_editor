@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class TransitionKind(val label: String) {
-    NONE("Cut"), FADE_BLACK("Fade through black"), FADE_WHITE("Fade through white"),
+    NONE("Cut"), FADE_BLACK("Fade through black"), FADE_WHITE("Fade through white"), CROSS_DISSOLVE("Cross dissolve"),
 }
 
 @Serializable
@@ -21,12 +21,11 @@ class TransitionTimeline(project: Project) {
     val clipStartsMs: List<Double>
     val windows: List<TransitionWindow>
     init {
-        var start = 0.0
-        clipStartsMs = project.clips.map { clip -> start.also { start += clip.outputDurationExactMs } }
+        clipStartsMs = FilmLayout(project.clips).entries.map { it.startMs }
         windows = project.clips.zipWithNext().mapIndexedNotNull { index, (left, right) ->
             val spec = left.transitionToNext
             spec.validate()
-            if (spec.kind == TransitionKind.NONE) null else TransitionWindow(
+            if (spec.kind == TransitionKind.NONE || spec.kind == TransitionKind.CROSS_DISSOLVE) null else TransitionWindow(
                 centerMs = clipStartsMs[index + 1],
                 halfDurationMs = minOf(spec.durationMs / 2.0, left.outputDurationExactMs / 2, right.outputDurationExactMs / 2),
                 kind = spec.kind,
@@ -41,7 +40,7 @@ class TransitionTimeline(project: Project) {
         val whiteOffset = when (window.kind) {
             TransitionKind.FADE_BLACK -> 0f
             TransitionKind.FADE_WHITE -> amount
-            TransitionKind.NONE -> error("A cut cannot have a fade window")
+            TransitionKind.NONE, TransitionKind.CROSS_DISSOLVE -> error("Only color dips have fade windows")
         }
         return TransitionBlend(1f - amount, whiteOffset)
     }

@@ -23,6 +23,19 @@ class EnvelopeVolumeProcessorTest {
         val output = p.output.order(ByteOrder.nativeOrder())
         return ShortArray(output.remaining() / 2) { output.short }
     }
+    @Test fun sourceClipOverlapEnvelopeUsesSpeedAdjustedPcmAndSeekPosition() {
+        val entry = dev.pocketcut.core.FilmLayout.Entry(1, 5.0, 15.0, 2.5, 2.5, 1)
+        val p = EnvelopeVolumeProcessor(entry, 0.5f).apply {
+            configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT)); flush()
+        }
+        assertArrayEquals(shortArrayOf(0, 0, 2_000, -2_000, 4_000, -4_000),
+            run(p, shortArrayOf(10_000, -10_000, 10_000, -10_000, 10_000, -10_000)))
+        p.flush(AudioProcessor.StreamMetadata(9_000))
+        assertArrayEquals(shortArrayOf(2_000, -2_000), run(p, shortArrayOf(10_000, -10_000)))
+        p.flush(AudioProcessor.StreamMetadata(1_000))
+        assertArrayEquals(shortArrayOf(2_000, -2_000), run(p, shortArrayOf(10_000, -10_000)))
+    }
+
     @Test fun fadeInAndOutAreSampleAccurate() {
         assertArrayEquals(shortArrayOf(0, 5_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 5_000),
             run(processor(), ShortArray(10) { 10_000 }))

@@ -6,7 +6,11 @@ import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-const val PROJECT_VERSION = 5
+const val PROJECT_VERSION = 6
+const val DEFAULT_PHOTO_DURATION_MS = 5_000L
+
+@Serializable
+enum class MediaKind { VIDEO, IMAGE }
 const val DEFAULT_PROJECT_NAME = "Untitled film"
 const val MAX_MUSIC_TRACKS = 200
 const val MIN_CLIP_MS = 100L
@@ -37,6 +41,7 @@ data class VideoClip(
     val captionsEnabled: Boolean = true,
     val captionStyle: CaptionStyle = CaptionStyle(),
     val motion: ClipMotion? = null,
+    val mediaKind: MediaKind = MediaKind.VIDEO,
 ) {
     val sourceSpanMs: Long get() = trimEndMs - trimStartMs
     val outputDurationExactMs: Double get() = sourceSpanMs / speed.toDouble()
@@ -124,7 +129,7 @@ data class Project(
 
     fun selectCanvas(canvas: Canvas) = copy(output = output.copy(canvas = canvas), matchFirstVideo = false)
 
-    val durationMs: Long get() = clips.sumOf { it.outputDurationExactMs }.roundToLong()
+    val durationMs: Long get() = FilmLayout(clips).durationMs
 
     fun validate() {
         require(schemaVersion == PROJECT_VERSION) { "Unsupported project version $schemaVersion. This app supports $PROJECT_VERSION." }
@@ -166,7 +171,9 @@ object ProjectCodec {
         val version = if ("schemaVersion" !in document) 1 else
             requireNotNull(document["schemaVersion"]?.jsonPrimitive?.takeUnless { it.isString }?.intOrNull) { "Invalid project version" }
         require(version in 1..PROJECT_VERSION) { "Unsupported project version $version. This app supports $PROJECT_VERSION." }
-        val migrated = if (version < 5) migrateLegacyMusic(document) else document
+        val musicMigrated = if (version < 5) migrateLegacyMusic(document) else document
+        val migrated = if (version < PROJECT_VERSION) JsonObject(musicMigrated +
+            ("schemaVersion" to JsonPrimitive(PROJECT_VERSION))) else musicMigrated
         return json.decodeFromJsonElement(Project.serializer(), migrated).also { it.validate() }
     }
 

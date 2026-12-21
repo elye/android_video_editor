@@ -86,11 +86,15 @@ internal fun TransitionControls(project: Project, clip: VideoClip, enabled: Bool
         CommitSlider("Total transition", spec.durationMs / 1_000f, 0.1f..3f, enabled, { "${TimeInput.seconds((it * 1_000).roundToLong())} s" }) { seconds ->
             vm.updateClip { it.copy(transitionToNext = spec.copy(durationMs = (seconds * 1_000).roundToLong())) }
         }
-        val effective = minOf(spec.durationMs.toDouble(), clip.outputDurationExactMs, project.clips[index + 1].outputDurationExactMs)
+        val effective = if (spec.kind == TransitionKind.CROSS_DISSOLVE)
+            minOf(spec.durationMs.toDouble(), clip.outputDurationExactMs / 2, project.clips[index + 1].outputDurationExactMs / 2)
+        else minOf(spec.durationMs.toDouble(), clip.outputDurationExactMs, project.clips[index + 1].outputDurationExactMs)
         Text("Effective duration: ${TimeInput.seconds(effective.roundToLong())} s. Short clips automatically shorten the fade.", style = MaterialTheme.typography.bodySmall)
     }
     OutlinedButton(onClick = { vm.change { p -> p.copy(clips = p.clips.mapIndexed { i, c -> c.copy(transitionToNext = if (i < p.clips.lastIndex) spec else TransitionSpec()) }) } }, enabled = enabled) {
         Text("Apply to every cut")
     }
-    Text("Visual fade through a solid colour, not an overlapping cross-dissolve. Film length is unchanged; original audio keeps its cut. The main player previews both sides of the transition.", style = MaterialTheme.typography.bodySmall)
+    Text(if (spec.kind == TransitionKind.CROSS_DISSOLVE)
+        "Cross dissolves overlap the two moving clips and shorten the film. Later clips start earlier; music keeps its project-time placement."
+    else "Colour fades keep film length unchanged and original audio keeps its cut. Choose Cross dissolve to blend adjacent clips.", style = MaterialTheme.typography.bodySmall)
 }

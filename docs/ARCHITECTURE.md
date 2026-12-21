@@ -8,7 +8,8 @@ Compose UI → EditorViewModel → immutable Project / ProjectHistory (:core)
                          ├── MediaRepository → document grants and metadata
                          ├── LocalCaptionTranscriber → MediaExtractor/MediaCodec → mono PCM16 → Vosk
                          └── ExportEngine → CompositionFactory → Media3 → MediaStore
-FilmPreview (inline / immersive) → CompositionPlayer ← CompositionFactory
+FilmPreview (inline / immersive) → CompositionPlayer ← CompositionFactory (cuts / colour dips)
+FilmPreview (dissolves) → local preview render → ExoPlayer ← same CompositionFactory
 FilmClock → ReviewRuler / selected-clip playhead tools
 ```
 
@@ -23,12 +24,12 @@ FilmClock → ReviewRuler / selected-clip playhead tools
 ## Time and rendering contracts
 
 - Domain time is integer **milliseconds**. `trimStartMs` is inclusive; `trimEndMs` is exclusive in the source file.
-- Clip output duration is `(trimEndMs - trimStartMs) / speed`. Individual display values are rounded, but project duration sums unrounded values before rounding once. Transition windows use fractional milliseconds internally to avoid drift across many speed-adjusted clips. Export boundaries still vary by media sample/frame tolerances.
-- The editor player uses project time. `FilmClock` maps a paused film tick into the selected clip only if the tick lies in that clip's half-open output interval: trim-relative source time is `(filmMs − clipStartInFilmMs) × speed`. Split adds `trimStartMs` once. The historical single-item ExoPlayer adapter uses a different, clipped-source clock.
+- Clip output duration is `(trimEndMs - trimStartMs) / speed`. `FilmLayout` accumulates unrounded spans minus adjacent dissolve overlaps before rounding the project duration once. Transition windows use fractional milliseconds internally to avoid drift across many speed-adjusted clips. Export boundaries still vary by media sample/frame tolerances.
+- The editor player uses project time. `FilmClock` maps a paused film tick into the selected clip only if the tick lies in that clip's half-open output interval: trim-relative source time is `(filmMs − clipStartInFilmMs) × speed`. During an overlap both neighbors have valid source positions; the displayed/seek-selected clip uses the layout's ownership convention. Split adds `trimStartMs` once. The historical single-item ExoPlayer adapter uses a different, clipped-source clock.
 - Only the Media3 adapter converts milliseconds to microseconds.
 - Visual order: rotation/mirror → fit to output canvas → color effects → static text → timed subtitles → boundary colour dip. Static edits share `EffectCompiler.videoEffects`; boundary timing shares `TransitionTimeline` and `TransitionEffect`.
-- The film preview and export each build a fresh composition from the same factory. Media3 1.10.1's `EditedMediaItem.Builder.setSpeed` applies clip speed to both audio and video. The primary sequence declares audio and video; zero, one or two secondary sequences declare audio only. Every item has a known source duration. The film preview opts in to the experimental `CompositionPlayer`; it writes no media. Seeking never mutates the project; explicit playhead edits use the checked `FilmClock` mapping. Device playback/parity tests remain necessary.
-- One finite video sequence determines export duration. `MusicTimeline` places the ordered audio clips. The renderer reuses two audio-only sequences for overlapping inputs; serial cuts need only one. Silent gaps keep each lane seekable. There is a 1,000-segment budget for the entire playlist. The mix has no limiter; high input gains can clip.
+- The film preview and export each build a fresh composition from the same factory. Media3 1.10.1's `EditedMediaItem.Builder.setSpeed` applies clip speed to both audio and video. The primary visual sequence declares audio and video; dissolves add a second alternating visual sequence. Zero, one or two further sequences declare music audio only. Every item has a known source duration. The serial film preview opts in to the experimental `CompositionPlayer` and writes no media. Dissolve films instead render a scoped local preview MP4 using the same factory, then play it with `ExoPlayer`. Seeking never mutates the project; explicit playhead edits use the checked `FilmClock` mapping. Device playback/parity tests remain necessary.
+- A finite ordered visual timeline determines export duration. Without dissolves it uses one sequence; adjacent cross-dissolves use two alternating visual inputs (see v0.7 below). `MusicTimeline` places the ordered audio clips. The renderer reuses two audio-only sequences for overlapping inputs; serial cuts need only one. Silent gaps keep each lane seekable. There is a 1,000-segment budget for the entire playlist. The mix has no limiter; high input gains can clip.
 - Output is H.264/AAC MP4, fit/letterboxed to a 16:9, 9:16 or 1:1 canvas. The short edge is 720 or 1080. HDR export is tone-mapped to SDR; preview tone mapping may differ by device/display.
 
 ## Add a new visual effect
@@ -119,11 +120,21 @@ The first `startAtMs` is a lead-in from film start; later values are gaps from t
 
 `MusicGain` multiplies each clip’s own volume and fade envelope by its linear transition ramp. A manual fade ends at the audible source or film cut, spans all repeats, and is capped at half the audible clip, as in older projects. Crossfade ramps span the trim-defined overlap, even when the film ends halfway through it. The same planner drives timeline intervals, preview and export. No project-time automation is simulated by solo audition.
 
+## v0.7 photos and media-first editing
+
+- Schema **6** adds `VideoClip.mediaKind` (`VIDEO` or `IMAGE`). Schemas 1–5 migrate in memory; existing clips remain videos. The historical class name is retained for compatibility, but the ordered visual lane accepts both kinds.
+- Local JPEG/PNG/static WebP import uses bounded, orientation-aware image decoding and retained document read grants. Unsupported/animated images are rejected. `ImageSource` supplies metadata and thumbnails without `MediaMetadataRetriever` or video-frame decoding. No original is rewritten or converted in storage.
+- A photo starts with a 5,000 ms virtual source duration. `Timeline.setPhotoDuration` accepts an output duration, resets trim/speed and retimes motion/caption anchors into the new interval. This is one undoable edit. Ordinary trim/split operations continue to use source coordinates, with photos using virtual time.
+- Media3 image items have an explicit image duration and frame rate and no source audio. Existing pan/zoom, look, titles, music and transitions apply to both input types. Photo tools omit video-only source frames, waveform and voice transcription; platform jobs also guard against accidental photo input.
+- The dark workspace exposes Media, Music, Animate and Transitions shortcuts. Media opens a mixed/photo/video picker sheet. Photo duration offers 3/5/10-second presets and exact seconds; motion presets are available there as well as in the detailed Motion inspector. The transition shortcut edits the outgoing selected join, or the final incoming join if the last clip is selected.
+- Cross-dissolves overlap adjacent inputs, shorten film duration, and are capped at half each neighboring output span to prevent triple overlaps. Later visuals move earlier; music retains project-time placement and is clipped to the new film end. Colour-dip semantics remain non-overlapping. Preview and export use the same graph; device codec/GL support still requires validation.
+- A pinned Media3 1.10.1 limitation prevents reliable live preview when a secondary visual sequence switches from a gap to video: compositor lookahead waits for a new frame while the image renderer waits for its final gap frame to be consumed. This was reproduced in both ImageReader tests and the actual PlayerView; gap-free two-input playback and multi-input export work. The user explicitly chose local render-before-preview for films containing dissolves. The UI shows preparation progress, an error/retry state, then an ExoPlayer backed by the rendered private MP4 rather than advancing a fake live clock. Snapshot identity includes rendering inputs, not clip selection, project title or viewport size; these UI changes keep the current player and cache. Media edits invalidate the result. Cancellation/disposal removes only that operation's partial/completed cache file; export uses its own output. Reopening the preview rerenders at the selected output resolution and needs corresponding local time/storage. Ordinary cuts and colour fades keep their existing immediate preview path.
+
 ## Bigger feature additions
 
 Not every future feature fits an effect:
 
-- **Overlapping cross-dissolves / multiple video layers:** add track start times, overlap rules and composition/mixing logic; extend the whole-project playback tests. Sequential clip order alone is insufficient.
+- **Arbitrary multiple video layers:** extend the bounded adjacent-dissolve layout into explicit track start times and layering rules; extend whole-project playback tests. Adjacent cross-dissolves are not a general multi-layer editor.
 - **General keyframes:** extend the two-keyframe camera model with arbitrary key counts and other animated properties. Validate and evaluate curves in `:core`, translate to Media3 transformations in `:app`.
 - **Advanced subtitles:** add VTT import/export, word highlighting, subtitle translation or multiple language models through the dedicated cue model. Keep each model's license/provenance and do not introduce a cloud fallback.
 - **Microphone voice-over:** add a recorded-media repository with explicit microphone permission requested only for recording.

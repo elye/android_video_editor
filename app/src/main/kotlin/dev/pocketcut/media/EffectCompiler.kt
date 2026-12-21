@@ -30,8 +30,13 @@ object EffectCompiler {
 
     fun mediaItem(clip: VideoClip): MediaItem = MediaItem.Builder()
         .setUri(clip.uri)
-        .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(clip.trimStartMs).setEndPositionMs(clip.trimEndMs).build())
+        .apply {
+            // Media3's image exporter does not apply source clipping. Materialize the retained
+            // virtual span; per-input motion/subtitle clocks still add the domain trim start.
+            if (clip.mediaKind == MediaKind.IMAGE) setImageDurationMs(clip.sourceSpanMs)
+            else setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(clip.trimStartMs).setEndPositionMs(clip.trimEndMs).build())
+        }
         .build()
 
     fun videoEffects(clip: VideoClip, output: OutputSettings, onPictureAspect: ((Float) -> Unit)? = null): List<Effect> = buildList {
@@ -57,7 +62,7 @@ object EffectCompiler {
         val timeline = TransitionTimeline(project)
         val index = project.clips.indexOfFirst { it.id == clip.id }
         require(index >= 0)
-        val captions = CaptionTimeline(project)
+        val captions = CaptionTimeline(project, clip.id)
         return videoEffects(clip, project.output) + buildList {
             if (clip.motion != null) {
                 add(ClipMotionEffect.forSelectedClip(clip))
@@ -68,22 +73,18 @@ object EffectCompiler {
         }
     }
 
-    fun compositionVideoEffects(project: Project): List<Effect> = buildList {
-        if (project.clips.any { it.motion != null }) {
-            val motion = ClipMotionTimeline(project)
-            add(ClipMotionEffect.forFilm(motion))
-            val titles = project.clips.map { clip -> if (clip.motion == null) null else clip.titleSpec()?.let(::title) }
-            if (titles.any { it != null }) {
-                val blank = SpannableString(" ")
-                val settings = titleSettings()
-                add(OverlayEffect(listOf(object : TextOverlay() {
-                    override fun getText(presentationTimeUs: Long) = titles.getOrNull(motion.clipIndexAtProjectMs(presentationTimeUs / 1_000.0)) ?: blank
-                    override fun getOverlaySettings(presentationTimeUs: Long) = settings
-                })))
-            }
+    /** Media3 setSpeed maps timestamps before these per-input effects to the film clock. */
+    fun inputVideoEffects(project: Project, clip: VideoClip, startMs: Double,
+        onPictureAspect: ((Float) -> Unit)? = null): List<Effect> = videoEffects(clip, project.output, onPictureAspect) + buildList {
+        if (clip.motion != null) {
+            add(ClipMotionEffect.forInput(clip, startMs))
+            clip.titleSpec()?.let { add(compile(it)) }
         }
-        val captions = CaptionTimeline(project)
+        val captions = CaptionTimeline(project, clip.id)
         if (captions.cues.isNotEmpty()) add(OverlayEffect(listOf(TimedCaptionOverlay(captions, project.output))))
+    }
+
+    fun compositionVideoEffects(project: Project): List<Effect> = buildList {
         val transitions = TransitionTimeline(project)
         if (transitions.windows.isNotEmpty()) add(TransitionEffect(transitions))
     }

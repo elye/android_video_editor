@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import dev.pocketcut.core.MediaKind
+import dev.pocketcut.media.ImageSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -22,7 +24,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-private data class Sample(val uri: String, val sourceMs: Long)
+private data class Sample(val uri: String, val sourceMs: Long, val mediaKind: MediaKind)
 private val slots = Semaphore(1)
 private val bitmaps = object : LruCache<Sample, Bitmap>(4 * 1024 * 1024) {
     override fun sizeOf(key: Sample, value: Bitmap) = value.allocationByteCount
@@ -30,9 +32,9 @@ private val bitmaps = object : LruCache<Sample, Bitmap>(4 * 1024 * 1024) {
 
 /** Small, read-only source images. Rendered previews (not these thumbnails) show edits. */
 @Composable
-internal fun SourceThumbnail(uri: String, sourceMs: Long, modifier: Modifier = Modifier) {
+internal fun SourceThumbnail(uri: String, sourceMs: Long, modifier: Modifier = Modifier, mediaKind: MediaKind = MediaKind.VIDEO) {
     val context = LocalContext.current.applicationContext
-    val sample = remember(uri, sourceMs) { Sample(uri, sourceMs) }
+    val sample = remember(uri, sourceMs, mediaKind) { Sample(uri, if (mediaKind == MediaKind.IMAGE) 0 else sourceMs, mediaKind) }
     key(sample) {
         var image by remember { mutableStateOf(bitmaps.get(sample)) }
         var failed by remember { mutableStateOf(false) }
@@ -44,10 +46,12 @@ internal fun SourceThumbnail(uri: String, sourceMs: Long, modifier: Modifier = M
                 try {
                     image = withContext(Dispatchers.IO) { slots.withPermit {
                         ensureActive()
-                        bitmaps.get(sample) ?: MediaMetadataRetriever().use { retriever ->
+                        bitmaps.get(sample) ?: (if (mediaKind == MediaKind.IMAGE) {
+                            ImageSource(context).decode(Uri.parse(uri), 192, 108)
+                        } else MediaMetadataRetriever().use { retriever ->
                             retriever.setDataSource(context, Uri.parse(uri))
                             retriever.getScaledFrameAtTime(sourceMs * 1_000, MediaMetadataRetriever.OPTION_CLOSEST, 192, 108)
-                        }?.also { bitmaps.put(sample, it) }
+                        })?.also { bitmaps.put(sample, it) }
                     } }
                     failed = image == null
                 } catch (e: CancellationException) { throw e }

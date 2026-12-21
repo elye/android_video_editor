@@ -35,6 +35,15 @@ class CompositionFactoryTest {
         assertEquals(1_000L, finalClip.startPositionMs)
         assertEquals(2_000L, finalClip.endPositionMs)
     }
+    @Test fun serialVideoKeepsDefaultCompositorEvenWithMultipleAudioInputs() {
+        val film = project().copy(musicTracks = listOf(
+            MusicTrack("content://fixture/music/1", "A", sourceDurationMs = 2_000, loop = false, crossfadeToNextMs = 500),
+            MusicTrack("content://fixture/music/2", "B", sourceDurationMs = 2_000, loop = false)))
+        val composition = CompositionFactory.create(film)
+        assertEquals(3, composition.sequences.size)
+        assertSame(androidx.media3.common.VideoCompositorSettings.DEFAULT, composition.videoCompositorSettings)
+    }
+
     @Test fun shortMusicHasSeekableSilenceToTheEndOfTheVideo() {
         val p = project().copy(musicTracks = listOf(MusicTrack("content://fixture/audio/1", "Song", sourceDurationMs = 1000,
             startAtMs = 2000, loop = false)))
@@ -67,6 +76,44 @@ class CompositionFactoryTest {
         assertEquals(1_001L, film.durationMs)
         val audio = CompositionFactory.create(film).sequences[1].editedMediaItems.single()
         assertEquals(1_000_666L, audio.mediaItem.clippingConfiguration.endPositionUs)
+    }
+
+    @Test fun overlappingFootageReusesTwoPaddedLanesAndAppliesEffectsBeforeBlending() {
+        val clips = List(20) { index -> VideoClip(uri = "content://fixture/$index", name = "$index", sourceDurationMs = 4_000,
+            transitionToNext = TransitionSpec(if (index % 3 == 1) TransitionKind.FADE_BLACK else TransitionKind.CROSS_DISSOLVE, 600),
+            captions = listOf(CaptionCue(startMs = 0, endMs = 4_000, text = "Input $index")),
+            motion = MotionPreset.ZOOM_IN.on(VideoClip(uri = "content://fixture/m", name = "Motion", sourceDurationMs = 4_000))) }
+        val film = Project(clips = clips)
+        val graph = CompositionFactory.create(film)
+        assertEquals(2, graph.sequences.size)
+        assertTrue(graph.effects.videoEffects.single() is TransitionEffect)
+        graph.sequences.forEach { lane ->
+            assertEquals(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO), lane.trackTypes)
+            assertEquals(film.durationMs * 1_000, lane.editedMediaItems.sumOf { it.durationUs })
+            assertTrue(lane.editedMediaItems.any { it.mediaItem.localConfiguration == null })
+            lane.editedMediaItems.filter { it.mediaItem.localConfiguration != null }.forEach { item ->
+                assertTrue(item.effects.videoEffects.any { it is androidx.media3.effect.OverlayEffect })
+                assertTrue(item.effects.audioProcessors.single() is dev.pocketcut.media.EnvelopeVolumeProcessor)
+            }
+        }
+        val layout = FilmLayout(clips)
+        val firstOverlap = layout.entries[1].startMs + 300
+        assertEquals(0.5f, graph.videoCompositorSettings.getOverlaySettings(0, (firstOverlap * 1_000).toLong()).alphaScale, 0.001f)
+        assertEquals(1f, graph.videoCompositorSettings.getOverlaySettings(1, (firstOverlap * 1_000).toLong()).alphaScale, 0.001f)
+    }
+
+    @Test fun imageInputsHaveFiniteDurationFrameRateAndNoSourceAudio() {
+        val photo = VideoClip(uri = "content://fixture/still.png", name = "Still", sourceDurationMs = 5_000,
+            mediaKind = MediaKind.IMAGE, trimStartMs = 1_000, trimEndMs = 4_000, speed = 2f,
+            transitionToNext = TransitionSpec(TransitionKind.CROSS_DISSOLVE, 600))
+        val graph = CompositionFactory.create(Project(clips = listOf(photo, project().clips.first())))
+        val item = graph.sequences.first().editedMediaItems.first()
+        assertEquals(3_000L, item.mediaItem.localConfiguration!!.imageDurationMs)
+        assertEquals(3_000_000L, item.durationUs)
+        assertEquals(30, item.frameRate)
+        assertTrue(item.removeAudio)
+        assertEquals(2f, item.speedProvider.getSpeed(0), 0f)
+        assertEquals(androidx.media3.common.MediaItem.ClippingConfiguration.UNSET, item.mediaItem.clippingConfiguration)
     }
 
     @Test fun musicAfterFilmEndCreatesNoAdditionalSequence() {

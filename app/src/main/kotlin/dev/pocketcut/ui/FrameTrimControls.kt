@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.pocketcut.core.FrameTrimIndex
+import dev.pocketcut.core.MediaKind
 import dev.pocketcut.core.TimeInput
 import dev.pocketcut.core.VideoClip
 import dev.pocketcut.media.FrameTrimSource
@@ -29,6 +30,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun FrameTrimControls(clip: VideoClip, relativePlayheadMs: Long, enabled: Boolean, onApply: (Long, Long) -> Unit) {
+    if (clip.mediaKind == MediaKind.IMAGE) return
     var openingMs by remember(clip.id, clip.uri, clip.trimStartMs, clip.trimEndMs, enabled) { mutableStateOf<Long?>(null) }
     OutlinedButton(onClick = { openingMs = clip.trimStartMs + relativePlayheadMs.coerceIn(0, clip.sourceSpanMs) }, enabled = enabled) {
         Text("Inspect source frames")

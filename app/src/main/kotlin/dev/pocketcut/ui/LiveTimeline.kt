@@ -43,7 +43,8 @@ internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Lon
     val duration = remember(clips) { project.durationMs }
     val clock = remember(clips) { FilmClock(clips) }
     val segments = remember(clips) {
-        clips.mapIndexed { i, c -> StripSegment(c, clock.startMs(c.id)!!, clips.getOrNull(i + 1)?.let { clock.startMs(it.id) } ?: duration) }
+        FilmLayout(clips).entries.map { entry -> StripSegment(clips[entry.clipIndex],
+            kotlin.math.ceil(entry.startMs).toLong(), kotlin.math.ceil(entry.endMs).toLong()) }
     }
     val selectedIndex = clips.indexOfFirst { it.id == selectedId }
     val editor = remember(project, selectedId, positionMs) { SegmentEditor(project, selectedId, positionMs, clock) }
@@ -181,7 +182,7 @@ internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Lon
                                 if (slice != null && t < s.end) {
                                     val source = s.clip.trimStartMs + (clock.relativeSourceMs(s.clip.id, t) ?: 0L)
                                     SourceThumbnail(s.clip.uri, source, Modifier.offset(x = width * (slice.start - visible.start))
-                                        .width(width * (slice.endInclusive - slice.start)).fillMaxHeight())
+                                        .width(width * (slice.endInclusive - slice.start)).fillMaxHeight(), mediaKind = s.clip.mediaKind)
                                 }
                             }
                             Text("${i + 1} · ${s.clip.name}", Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha = .7f))
@@ -195,7 +196,12 @@ internal fun LiveTimeline(project: Project, selectedId: String?, positionMs: Lon
                     }
                     // Join controls and the music band belong to the footage's time window.
                     segments.dropLast(1).forEachIndexed { i, segment ->
-                        val x = stripWindow.fraction(segment.end)
+                        val nextStart = segments[i + 1].start
+                        if (nextStart < segment.end) stripWindow.visible(nextStart, segment.end)?.let { overlap ->
+                            Box(Modifier.offset(x = width * overlap.start).width(width * (overlap.endInclusive - overlap.start))
+                                .fillMaxHeight().background(accent.copy(alpha = .2f)))
+                        }
+                        val x = stripWindow.fraction(nextStart + (segment.end - nextStart) / 2)
                         if (x in 0f..1f) Box(Modifier.offset(x = (width * x - 14.dp).coerceIn(0.dp, (width - 28.dp).coerceAtLeast(0.dp)))
                             .size(28.dp).background(MaterialTheme.colorScheme.secondaryContainer)
                             .clickable(enabled) { onJoin(segment.clip.id, clips[i + 1].id) }

@@ -32,18 +32,25 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.CompositionPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.pocketcut.core.Canvas
+import dev.pocketcut.core.FilmLayout
 import dev.pocketcut.core.Project
 import dev.pocketcut.core.VideoClip
 import dev.pocketcut.media.CompositionFactory
+import dev.pocketcut.media.RenderedPreviewCache
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Full screen changes the viewport, not the player, surface, media graph or playhead. */
 @androidx.annotation.OptIn(UnstableApi::class, ExperimentalApi::class)
@@ -53,12 +60,19 @@ internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: 
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val report by rememberUpdatedState(onPosition)
-    var player by remember { mutableStateOf<CompositionPlayer?>(null) }
+    val startingPosition by rememberUpdatedState(initialPosition)
+    val scope = rememberCoroutineScope()
+    val snapshot = remember(project) { RenderedPreviewCache.snapshot(project) }
+    val renderFirst = remember(snapshot) { FilmLayout(snapshot.clips).hasOverlaps }
+    var player by remember { mutableStateOf<Player?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var rendering by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
     var controlsVisible by remember { mutableStateOf(true) }
     var fillOverride by rememberSaveable(expanded) { mutableStateOf<Boolean?>(null) }
     var extraZoom by rememberSaveable(expanded) { mutableFloatStateOf(1f) }
-    val aspects = remember(project.clips, project.output) { mutableStateMapOf<String, Float>() }
+    val aspects = remember(snapshot) { mutableStateMapOf<String, Float>() }
     // Match the shot on entry, not the bars around it. Don't rotate at each cut in a mixed film.
     val entryId = rememberSaveable(expanded) { displayedClip?.id.orEmpty() }
     val entryAspect = aspects[entryId]
@@ -77,36 +91,79 @@ internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: 
         orientationNotice = true
         if (fillOverride == null) fillOverride = true
     }
-    DisposableEffect(project.id, project.clips, project.musicTracks, project.output, lifecycle) {
-        var owned: CompositionPlayer? = null
+    DisposableEffect(snapshot, retry, lifecycle) {
+        var active = true
+        var owned: Player? = null
         failure = null
+        rendering = renderFirst
+        progress = null
+        controlsVisible = true
+        report(startingPosition().coerceIn(0, snapshot.durationMs), false)
         val listener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                if (player.playbackState != Player.STATE_IDLE) report(player.currentPosition.coerceAtLeast(0),
+                if (active && player.playbackState != Player.STATE_IDLE) report(player.currentPosition.coerceAtLeast(0),
                     player.playbackState == Player.STATE_READY && !player.playWhenReady && player.playerError == null)
             }
-            override fun onPlayerError(error: PlaybackException) { failure = error.localizedMessage ?: error.errorCodeName }
+            override fun onPlayerError(error: PlaybackException) {
+                if (active) failure = error.localizedMessage ?: error.errorCodeName
+            }
+        }
+        fun release() {
+            val film = owned
+            owned = null
+            film?.removeListener(listener)
+            film?.release()
+            if (player === film) player = null
         }
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) owned?.pause() }
         lifecycle.addObserver(observer)
-        try {
-            val main = Handler(Looper.getMainLooper())
-            val composition = CompositionFactory.create(project) { id, aspect ->
-                // The GL thread may prepare a later clip before the playback head reaches it.
-                main.post { aspects[id] = aspect }
-            }
-            val film = CompositionPlayer.Builder(context).build()
-            owned = film
-            film.addListener(listener)
-            film.setComposition(composition, initialPosition().coerceIn(0, project.durationMs))
-            film.prepare() // No autoplay on import, edit or return from background.
-            player = film
-        } catch (e: Exception) { failure = e.localizedMessage ?: "Could not prepare this film" }
+        val main = Handler(Looper.getMainLooper())
+        val aspectChanged: (String, Float) -> Unit = { id, aspect ->
+            // GL callbacks from a cancelled snapshot must not change the replacement viewport.
+            main.post { if (active) aspects[id] = aspect }
+        }
+        val job = scope.launch {
+            try {
+                if (renderFirst) {
+                    // Media3 1.10.1 live multi-input preview stalls at a secondary gap -> video.
+                    // Encode the exact export graph locally; ExoPlayer then owns its film clock.
+                    RenderedPreviewCache(context).withPreview(snapshot,
+                        onProgress = { if (active) progress = it }, onPictureAspect = aspectChanged) { file ->
+                        if (!active) return@withPreview
+                        try {
+                            val film = ExoPlayer.Builder(context).build()
+                            owned = film
+                            film.addListener(listener)
+                            film.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(file)),
+                                startingPosition().coerceIn(0, snapshot.durationMs))
+                            film.prepare()
+                            player = film
+                            rendering = false
+                            awaitCancellation()
+                        } finally { release() }
+                    }
+                } else {
+                    val composition = CompositionFactory.create(snapshot, aspectChanged)
+                    // Serial films need the default single-input graph; 1.10.1's multi-input
+                    // graph can stall paused cross-item seeks even with only one video lane.
+                    val film = CompositionPlayer.Builder(context).build()
+                    owned = film
+                    film.addListener(listener)
+                    film.setComposition(composition, startingPosition().coerceIn(0, snapshot.durationMs))
+                    film.prepare() // No autoplay on import, edit or return from background.
+                    player = film
+                    awaitCancellation()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (active) { rendering = false; failure = e.localizedMessage ?: "Could not prepare this film" }
+            } finally { release() }
+        }
         onDispose {
+            active = false
             lifecycle.removeObserver(observer)
-            owned?.removeListener(listener)
-            owned?.release()
-            player = null
+            release()
+            job.cancel() // Releases the encoder and deletes only this operation's private preview.
         }
     }
     LaunchedEffect(player) {
@@ -151,8 +208,27 @@ internal fun FilmPreview(project: Project, displayedClip: VideoClip?, expanded: 
                 },
                 onRelease = { it.player = null }, modifier = Modifier.fillMaxSize(),
             )
-        } else Text("Film preview unavailable: $problem", color = Color.White, modifier = Modifier.align(Alignment.Center).padding(16.dp))
-        if (controlsVisible || problem != null) {
+        }
+        if (rendering || problem != null) {
+            Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.85f)).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (problem != null) {
+                    Text("Film preview unavailable: $problem", color = Color.White)
+                    TextButton(onClick = { retry++ }) { Text("Retry preview") }
+                } else {
+                    Text("Preparing cross-dissolve preview", color = Color.White)
+                    val percent = progress
+                    if (percent == null) LinearProgressIndicator(Modifier.width(200.dp))
+                    else {
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.width(200.dp))
+                        Text("$percent%", color = Color.White)
+                    }
+                    Text("Rendering on this device. Edits restart the preview.", color = Color.White,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (controlsVisible || problem != null || rendering) {
             Column(modifier = Modifier.align(Alignment.TopEnd).then(if (expanded) Modifier.displayCutoutPadding() else Modifier)
                 .padding(4.dp), horizontalAlignment = Alignment.End) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

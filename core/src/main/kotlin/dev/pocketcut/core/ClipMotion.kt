@@ -64,19 +64,10 @@ enum class MotionPreset(val label: String) {
 /** Film preview/export receive a single project clock *after* speed mapping, not per-item GL time. */
 class ClipMotionTimeline(project: Project) {
     private val clips = project.clips
-    private val startsMs = DoubleArray(clips.size)
-    private val durationMs: Double
-    init {
-        var timeMs = 0.0
-        clips.forEachIndexed { index, clip -> startsMs[index] = timeMs; timeMs += clip.outputDurationExactMs }
-        durationMs = timeMs
-    }
+    private val layout = FilmLayout(clips)
+    private val startsMs = layout.entries.map { it.startMs }
 
-    fun clipIndexAtProjectMs(projectMs: Double): Int {
-        if (projectMs < 0 || projectMs >= durationMs || !projectMs.isFinite()) return -1
-        val result = startsMs.binarySearch(projectMs)
-        return if (result >= 0) result else -result - 2
-    }
+    fun clipIndexAtProjectMs(projectMs: Double): Int = layout.entryAt(projectMs)?.clipIndex ?: -1
 
     fun atProjectMs(projectMs: Double): MotionTransform {
         val index = clipIndexAtProjectMs(projectMs)

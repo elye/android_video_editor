@@ -1,6 +1,7 @@
 package dev.pocketcut.media
 
 import android.content.Context
+import dev.pocketcut.core.MediaKind
 import dev.pocketcut.core.VideoClip
 import dev.pocketcut.core.WaveformAccumulator
 import dev.pocketcut.core.WaveformEnvelope
@@ -26,6 +27,7 @@ internal object WaveformReader {
     private val decoderSlot = Mutex()
 
     suspend fun read(context: Context, clip: VideoClip): WaveformResult = withContext(Dispatchers.IO) {
+        if (clip.mediaKind == MediaKind.IMAGE) return@withContext WaveformResult.NoTrack
         if (clip.sourceSpanMs !in 1..WaveformAccumulator.MAX_DURATION_MS) {
             return@withContext WaveformResult.Unavailable("Choose a trim of 10 minutes or less to load a waveform.")
         }

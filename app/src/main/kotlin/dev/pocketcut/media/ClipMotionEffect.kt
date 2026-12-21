@@ -22,6 +22,10 @@ internal class ClipMotionEffect private constructor(private val atTimeUs: (Long)
     companion object {
         fun forFilm(timeline: ClipMotionTimeline) = ClipMotionEffect { us -> timeline.atProjectMs(us / 1_000.0) }
 
+        fun forInput(clip: VideoClip, startMs: Double) = ClipMotionEffect { us ->
+            requireNotNull(clip.motion).atSourceMs(clip.trimStartMs + (us / 1_000.0 - startMs) * clip.speed)
+        }
+
         fun forSelectedClip(clip: VideoClip): ClipMotionEffect {
             val motion = requireNotNull(clip.motion)
             val spanUs = clip.sourceSpanMs * 1_000L

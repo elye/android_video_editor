@@ -1,5 +1,7 @@
 package dev.pocketcut.core
 
+import kotlin.math.roundToLong
+
 object Timeline {
     fun update(project: Project, clipId: String, edit: (VideoClip) -> VideoClip): Project {
         require(project.clips.any { it.id == clipId }) { "Clip not found" }
@@ -37,6 +39,21 @@ object Timeline {
 
     fun trim(project: Project, clipId: String, startMs: Long, endMs: Long): Project =
         update(project, clipId) { it.copy(trimStartMs = startMs, trimEndMs = endMs) }
+
+    /** Set an image's duration at 1x, reset its trim, and proportionally retime source annotations. */
+    fun setPhotoDuration(project: Project, clipId: String, durationMs: Long): Project = update(project, clipId) { clip ->
+        require(clip.mediaKind == MediaKind.IMAGE) { "Only photos have an editable source duration" }
+        require(durationMs in MIN_CLIP_MS..86_400_000L) { "Photo duration must be between 0.1 seconds and 24 hours" }
+        fun retime(sourceMs: Long) = (sourceMs.toDouble() * durationMs / clip.sourceDurationMs).roundToLong()
+        val motion = clip.motion?.let {
+            val start = retime(it.start.sourceMs).coerceAtMost(durationMs - 1)
+            it.copy(start = it.start.copy(sourceMs = start),
+                end = it.end.copy(sourceMs = retime(it.end.sourceMs).coerceAtLeast(start + 1)))
+        }
+        val captions = clip.captions.map { it.copy(startMs = retime(it.startMs), endMs = retime(it.endMs)) }
+        clip.copy(sourceDurationMs = durationMs, trimStartMs = 0, trimEndMs = durationMs, speed = 1f,
+            motion = motion, captions = captions)
+    }
 
     /** Ripple-delete a selected source range, retaining only nonempty pieces. */
     fun removeRange(project: Project, clipId: String, startMs: Long, endMs: Long): Project {

@@ -8,6 +8,8 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import dev.pocketcut.core.FilmLayout
+import dev.pocketcut.core.MediaKind
 import dev.pocketcut.core.MusicTimeline
 import dev.pocketcut.core.Project
 
@@ -16,29 +18,37 @@ object CompositionFactory {
     fun create(project: Project, onPictureAspect: ((clipId: String, aspect: Float) -> Unit)? = null): Composition {
         project.validate()
         require(project.clips.isNotEmpty()) { "Add at least one video before exporting" }
-        val items = project.clips.map { clip ->
+        val layout = FilmLayout(project.clips)
+        val videoLanes = List(if (layout.hasOverlaps) 2 else 1) { MediaLane(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)) }
+        for (entry in layout.entries) {
+            val clip = project.clips[entry.clipIndex]
+            val lane = videoLanes[entry.lane]
+            lane.padTo((entry.startMs * 1_000).toLong())
             val item = EditedMediaItem.Builder(EffectCompiler.mediaItem(clip))
-                .setDurationUs(clip.sourceDurationMs * 1_000)
-                .setEffects(Effects(listOf(VolumeProcessor(clip.volume)), EffectCompiler.videoEffects(clip, project.output,
-                    onPictureAspect?.let { report -> { aspect -> report(clip.id, aspect) } })))
+                .setDurationUs((if (clip.mediaKind == MediaKind.IMAGE) clip.sourceSpanMs else clip.sourceDurationMs) * 1_000)
+                .setEffects(Effects(listOf(EnvelopeVolumeProcessor(entry, clip.volume)),
+                    EffectCompiler.inputVideoEffects(project, clip, entry.startMs,
+                        onPictureAspect?.let { report -> { aspect -> report(clip.id, aspect) } })))
+            if (clip.mediaKind == MediaKind.IMAGE) item.setRemoveAudio(true).setFrameRate(30)
             if (clip.speed != 1f) item.setSpeed(object : SpeedProvider {
                 override fun getSpeed(timeUs: Long): Float = clip.speed
                 override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
             })
-            item.build()
+            lane.sequence.addItem(item.build())
+            lane.endUs += (clip.sourceSpanMs * 1_000 / clip.speed.toDouble()).toLong()
         }
-        val sequences = mutableListOf(EditedMediaItemSequence.withAudioAndVideoFrom(items))
-        // Media3 floors each constant-speed item's playout duration to microseconds. The core
-        // timeline rounds to milliseconds for editing; never let that rounding extend the film.
-        val filmEndUs = project.clips.sumOf { (it.sourceSpanMs * 1_000 / it.speed.toDouble()).toLong() }
-        val lanes = mutableListOf<MusicLane>()
+        // Preserve Media3's microsecond flooring, rather than extending music to a rounded ms.
+        val filmEndUs = videoLanes.maxOf { it.endUs }
+        videoLanes.forEach { it.padTo(filmEndUs) }
+        val sequences = videoLanes.map { it.sequence.build() }.toMutableList()
+        val lanes = mutableListOf<MediaLane>()
         for (placed in MusicTimeline.create(project.musicTracks, project.durationMs)) {
             val plan = placed.plan
             val startUs = plan.startAtMs * 1_000
             if (plan.segments.isEmpty() || startUs >= filmEndUs) continue
             // A Media3 sequence is serial. Put overlapping entries on separate mixer inputs,
             // but reuse a finished lane for the next song rather than starting another decoder.
-            val lane = lanes.firstOrNull { it.endUs <= startUs } ?: MusicLane().also {
+            val lane = lanes.firstOrNull { it.endUs <= startUs } ?: MediaLane(setOf(C.TRACK_TYPE_AUDIO)).also {
                 check(lanes.size < 2) { "Music timeline requires more than two simultaneous tracks" }
                 lanes.add(it)
             }
@@ -65,19 +75,20 @@ object CompositionFactory {
             sequences.add(lane.sequence.build())
         }
         return Composition.Builder(sequences)
-            // Timed subtitles then transitions, after speed mapping in project time.
+            .apply { if (layout.hasOverlaps) setVideoCompositorSettings(DissolveCompositorSettings(layout, project.output)) }
+            // Each input already contains its own motion, titles and subtitles before blending.
             .setEffects(Effects(emptyList(), EffectCompiler.compositionVideoEffects(project)))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
     }
 
-    private class MusicLane {
-        val sequence = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+    private class MediaLane(trackTypes: Set<Int>) {
+        val sequence = EditedMediaItemSequence.Builder(trackTypes)
         var endUs = 0L
 
         fun padTo(positionUs: Long) {
             if (positionUs > endUs) sequence.addGap(positionUs - endUs)
-            endUs = positionUs
+            endUs = maxOf(endUs, positionUs)
         }
     }
 }
